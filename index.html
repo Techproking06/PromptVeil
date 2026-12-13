@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('pv-theme') === 'light') {
+            document.documentElement.setAttribute('data-theme', 'light')
+          }
+        } catch (e) {}
+      })()
+    </script>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#08090d" />
+    <meta
+      name="description"
+      content="PromptVeil is a local-first protective membrane for supported browser and OpenCode workflows. It reads your payload locally and answers allow, redact, or block."
+    />
+    <meta property="og:title" content="PromptVeil — Let AI Read Your Code, Not Your Credentials." />
+    <meta
+      property="og:description"
+      content="PromptVeil inspects the code you send to AI tools and allows, redacts, or blocks it before it leaves your machine."
+    />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link
+      rel="preload"
+      href="/fonts/bricolage-grotesque-latin-variable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/instrument-sans-latin-variable.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <link
+      rel="preload"
+      href="/fonts/ibm-plex-mono-latin-400.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+    <title>PromptVeil — Let AI Read Your Code, Not Your Credentials.</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <div style="padding: 40px; font-family: system-ui, sans-serif; color: #edeef2; background: #07080b">
+        <h1>PromptVeil</h1>
+        <p>Let AI Read Your Code, Not Your Credentials.</p>
+        <p>
+          A local-first protective membrane for supported browser and OpenCode workflows.
+          This experience needs JavaScript for its WebGL veil and scroll narrative. Every
+          credential shown here is synthetic; the demonstration is a front-end concept, not
+          live interception.
+        </p>
+        <p>One core. Two guards. Three decisions: allow, redact, block.</p>
+      </div>
+    </noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
