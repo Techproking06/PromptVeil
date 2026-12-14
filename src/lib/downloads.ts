@@ -9,8 +9,8 @@ export interface DownloadMeta {
 export const BROWSER_GUARD: DownloadMeta = {
   "file": "promptveil-browser-guard-1.0.0.zip",
   "version": "1.0.0",
-  "size": 109756,
-  "sha256": "db2bee9ea3d60c495f8e6ba789146a9aab62682df55fdc0ed238c2c9fad289f7",
+  "size": 110153,
+  "sha256": "3b30d9cc69c30cb63b3c64519560893c2ff0802d2355c8c51db226f6b225dce0",
   "url": "/downloads/promptveil-browser-guard-1.0.0.zip"
 }
 export const AGENT_GUARD: DownloadMeta = {
