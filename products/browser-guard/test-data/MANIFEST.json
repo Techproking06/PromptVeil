@@ -1,0 +1,100 @@
+[
+  {
+    "name": "clean.txt",
+    "bytes": 6778,
+    "sha256": "73c02f971da819ec3787af4605d714001f98267ea68b983b622031842d049e21",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": true
+  },
+  {
+    "name": "secret.txt",
+    "bytes": 6964,
+    "sha256": "58cb221d8f8405c00cefa0449ae8f8fef5079a1e984fdc4326f747fdf132c50f",
+    "rawBytesContainSecret": true,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "clean.csv",
+    "bytes": 1918,
+    "sha256": "79dc2fd4490f83e3ac9b0c7fef0c9757de47defd95211581b998ee76a23bc622",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": true
+  },
+  {
+    "name": "secret.csv",
+    "bytes": 1995,
+    "sha256": "0fecbef16c31b0bb8d3809e10aa4d6ba85421a3a5914a013035b776832000a8c",
+    "rawBytesContainSecret": true,
+    "containsCleanMarker": true
+  },
+  {
+    "name": "clean.json",
+    "bytes": 270,
+    "sha256": "95eaf4c19913de44f98c0b7e483a3542dedcf236b492638accb9cf2f3f6f0375",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": true
+  },
+  {
+    "name": "secret.json",
+    "bytes": 447,
+    "sha256": "a98e503b1b8b3072571eb1cfdd9b6dfe504d122021cdcd3fceb0073d877d4eb8",
+    "rawBytesContainSecret": true,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "clean.docx",
+    "bytes": 1012,
+    "sha256": "cebabe6cffb71743337859f60d695fcc5e342514a041d0c10cfa5d4790b86033",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "secret.docx",
+    "bytes": 1080,
+    "sha256": "e6dd418c16c16f2419db8469a692551338c2c510cc38f76aabf798133bab7e2a",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "secret.pdf",
+    "bytes": 820,
+    "sha256": "f9b466c5deef2f567431ef1742eb8638af6eebe4b627f7e5aa00c78990e73bdd",
+    "rawBytesContainSecret": true,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "secret-compressed.pdf",
+    "bytes": 403,
+    "sha256": "cbf3fb29a9feb45ffdf4d7c97cdf675637941677737170e4ec70a7764d8615c0",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "random.bin",
+    "bytes": 4096,
+    "sha256": "4e441a3533bb2c10cd5649981d395744213e09a336746b5a3458fee4057205ec",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "pixel.png",
+    "bytes": 70,
+    "sha256": "a4bcd7b80c65e14e3809783fc4c587ce66a995dcc142e25bf61c9337ef6f3443",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": false
+  },
+  {
+    "name": "large.txt",
+    "bytes": 6993019,
+    "sha256": "de0b567ab6281d6fbc4393d0702fc155391c2cff6e308fc1c4856721aca278ed",
+    "rawBytesContainSecret": false,
+    "containsCleanMarker": true
+  },
+  {
+    "name": "secret-large.txt",
+    "bytes": 6993071,
+    "sha256": "4e99c93c7caf91cd26d70a7592c7f80b9646c8f5beab7c1cda6e96b07a3bbfb1",
+    "rawBytesContainSecret": true,
+    "containsCleanMarker": false
+  }
+]

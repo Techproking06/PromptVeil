@@ -1,0 +1,17 @@
+{
+  "fixture": "CLEAN-MARKER-OK",
+  "service": {
+    "name": "spike-clean",
+    "region": "eu-west-1",
+    "replicas": 3
+  },
+  "features": [
+    "pagination",
+    "audit-log",
+    "retention"
+  ],
+  "owners": [
+    "platform@example.test",
+    "sre@example.test"
+  ]
+}

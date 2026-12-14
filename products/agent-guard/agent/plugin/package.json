@@ -1,0 +1,15 @@
+{
+  "name": "promptveil-agent-guard",
+  "version": "0.2.0",
+  "private": true,
+  "description": "OpenCode V2 plugin: shared-core secret guard for prompts, context, tools and permissions.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js"
+  },
+  "files": [
+    "index.js",
+    "guard.js",
+    "core"
+  ]
+}

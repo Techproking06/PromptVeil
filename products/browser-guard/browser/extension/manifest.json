@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "PromptVeil — Browser Guard",
+  "version": "1.0.0",
+  "description": "Inspects files, pasted text and outbound requests locally before ChatGPT Web processes them. Allow, redact or block.",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "16": "src/icons/icon-16.png",
+    "32": "src/icons/icon-32.png",
+    "48": "src/icons/icon-48.png",
+    "128": "src/icons/icon-128.png"
+  },
+  "permissions": ["storage", "debugger"],
+  "host_permissions": ["https://chatgpt.com/*"],
+  "background": {
+    "service_worker": "src/background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*"],
+      "js": [
+        "src/core/config.js",
+        "src/core/detector.js",
+        "src/core/policy.js",
+        "src/content.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    }
+  ],
+  "action": {
+    "default_popup": "src/popup.html",
+    "default_title": "PromptVeil — Browser Guard",
+    "default_icon": {
+      "16": "src/icons/icon-16.png",
+      "32": "src/icons/icon-32.png",
+      "48": "src/icons/icon-48.png"
+    }
+  }
+}

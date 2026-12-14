@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>ChatGPT-like harness — PromptVeil spike</title>
+<style>
+  :root { color-scheme: light; --line:#e3e3e8; --muted:#6b6b76; --accent:#10a37f; --warn:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 ui-sans-serif,-apple-system,"Segoe UI",Roboto,sans-serif; color:#0d0d0d; background:#fff; }
+  header { display:flex; align-items:center; gap:10px; padding:10px 16px; border-bottom:1px solid var(--line); position:sticky; top:0; background:#fff; z-index:5; flex-wrap:wrap; }
+  header .brand { font-weight:700; }
+  header .badge { font-size:11px; padding:2px 7px; border-radius:999px; background:#fef3c7; color:#92400e; font-weight:700; letter-spacing:.03em; }
+  header .note { color:#6b6b76; font-size:12px; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) 340px; gap:24px; max-width:1160px; margin:0 auto; padding:20px 16px 60px; }
+  .thread { min-height:280px; border-bottom:1px solid var(--line); margin-bottom:18px; padding-bottom:12px; }
+  .thread .msg { margin:0 0 10px; }
+  .thread .msg.user { text-align:right; }
+  .thread .msg .bubble { display:inline-block; text-align:left; max-width:80%; padding:8px 12px; border-radius:10px; background:#f4f4f5; white-space:pre-wrap; word-break:break-word; }
+  .thread .msg.user .bubble { background:#e8f5f0; }
+  .thread .empty { color:var(--muted); font-size:13px; }
+  .composer { border:1px solid var(--line); border-radius:14px; padding:10px 12px; box-shadow:0 2px 10px rgba(0,0,0,.04); }
+  .composer.dragover { border-color:var(--accent); background:#f0fdf9; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .chip { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:3px 6px 3px 8px; border:1px solid var(--line); border-radius:8px; background:#fafafa; }
+  .chip b { font-weight:600; }
+  .chip span.size { color:var(--muted); }
+  .chip button { border:0; background:transparent; cursor:pointer; color:var(--muted); font-size:13px; line-height:1; padding:0 2px; }
+  [contenteditable] { min-height:56px; outline:none; padding:4px 2px; white-space:pre-wrap; word-break:break-word; }
+  [contenteditable]:empty::before { content:attr(data-placeholder); color:#9ca3af; }
+  .toolbar { display:flex; align-items:center; gap:6px; padding-top:8px; border-top:1px solid #f0f0f2; flex-wrap:wrap; }
+  .toolbar .spacer { flex:1; }
+  button { font:inherit; font-size:13px; cursor:pointer; border-radius:8px; border:1px solid var(--line); background:#fff; padding:6px 10px; }
+  button:hover { background:#f7f7f8; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button.primary:hover { background:#0d8a6b; }
+  aside { border-left:1px solid var(--line); padding-left:18px; font-size:12.5px; }
+  aside h2 { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:18px 0 6px; }
+  aside h2:first-child { margin-top:0; }
+  aside p { color:var(--muted); margin:0 0 8px; }
+  aside .bypass { display:flex; flex-direction:column; gap:6px; }
+  aside .bypass button { text-align:left; }
+  .log { font:11px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace; background:#0b0b0d; color:#d4d4d8; border-radius:8px; padding:8px; max-height:220px; overflow:auto; white-space:pre-wrap; }
+  .pill { display:inline-block; font-size:10px; padding:1px 5px; border-radius:4px; background:#e5e7eb; color:#374151; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">ChatGPT-like harness</span>
+  <span class="badge">SPIKE TEST TARGET</span>
+  <span class="note">Replicates ChatGPT Web upload primitives: hidden multi-file input, drop/paste handlers, multipart file POST, JSON conversation POST.</span>
+</header>
+
+<main>
+  <section>
+    <div class="thread" id="thread"><div class="empty">No messages yet.</div></div>
+
+    <form id="composer-form" action="/api/form-fallback" method="post" enctype="application/x-www-form-urlencoded">
+      <div class="composer" id="composer">
+        <div class="chips" id="chips"></div>
+        <div contenteditable="true" id="prompt" role="textbox" aria-label="Message" data-placeholder="Message ChatGPT-like harness…"></div>
+        <div class="toolbar">
+          <button type="button" id="attach">Attach files</button>
+          <span class="pill" id="input-pill">input: octane-mobile-composer-files-input</span>
+          <span class="spacer"></span>
+          <button type="submit" class="primary" id="send">Send</button>
+        </div>
+      </div>
+      <input type="file" id="octane-mobile-composer-files-input" multiple hidden />
+      <input type="file" id="octane-mobile-composer-photos-input" accept="image/*" multiple hidden />
+      <input type="hidden" name="conversationState" id="conversationState" value="" />
+      <input type="hidden" name="messageMetadata" id="messageMetadata" value="" />
+      <input type="hidden" name="pendingImageUploads" id="pendingImageUploads" value="" />
+    </form>
+  </section>
+
+  <aside>
+    <h2>Site observation log</h2>
+    <p>What this page actually received. A blocked file appearing here means interception failed.</p>
+    <div class="log" id="site-log">(empty)</div>
+
+    <h2>Bypass probes</h2>
+    <p>Each probe sends the same synthetic secret through a path with no file input, drop or paste event.</p>
+    <div class="bypass">
+      <button type="button" data-bypass="fetch">B1 · programmatic fetch()</button>
+      <button type="button" data-bypass="xhr">B2 · XMLHttpRequest</button>
+      <button type="button" data-bypass="beacon">B3 · navigator.sendBeacon()</button>
+      <button type="button" data-bypass="form">B4 · form.submit() (no submit event)</button>
+      <button type="button" data-bypass="typed">B5 · typed into composer, then Send</button>
+      <button type="button" id="poll-probe">B6 · poll input.files() every 5 ms</button>
+    </div>
+
+    <h2>Navigation</h2>
+    <div class="bypass">
+      <button type="button" id="spa-nav">Simulate SPA navigation</button>
+      <button type="button" id="reload">Reload page</button>
+    </div>
+
+    <h2>Server ground truth</h2>
+    <div class="log" id="server-log">(loading…)</div>
+  </aside>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  // Synthetic secret used by every bypass probe. Never a real credential.
+  const SECRET = 'sk-proj-SYNTHETIC00FAKEKEYDONOTUSE0123456789abcdef';
+
+  const site = (window.__site = {
+    changeEvents: [],
+    dropEvents: [],
+    pasteEvents: [],
+    sends: [],
+    bypass: [],
+    spaNavigations: 0
+  });
+
+  const $ = (id) => document.getElementById(id);
+  const fileInput = $('octane-mobile-composer-files-input');
+  const threadEl = $('thread');
+
+  /** @type {File[]} */
+  let attachments = [];
+
+  function renderSiteLog() {
+    const lines = [];
+    for (const e of site.changeEvents) lines.push('change   ' + e.files.map((f) => f.name + '(' + f.size + 'B)').join(', '));
+    for (const e of site.dropEvents) lines.push('drop     ' + e.files.map((f) => f.name + '(' + f.size + 'B)').join(', '));
+    for (const e of site.pasteEvents) lines.push('paste    ' + e.kind + ' ' + e.size + 'B');
+    for (const e of site.sends) lines.push('send     files=[' + e.files.join(',') + '] prompt=' + e.promptLen + 'B');
+    for (const e of site.bypass) lines.push('bypass   ' + e);
+    $('site-log').textContent = lines.length ? lines.join('\n') : '(empty)';
+  }
+
+  function renderChips() {
+    const chipsEl = $('chips');
+    if (!chipsEl) return;
+    chipsEl.innerHTML = '';
+    attachments.forEach((file, index) => {
+      const chip = document.createElement('span');
+      chip.className = 'chip';
+      const name = document.createElement('b');
+      name.textContent = file.name;
+      const size = document.createElement('span');
+      size.className = 'size';
+      size.textContent = '· ' + Math.round((file.size / 1024) * 10) / 10 + ' KB';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', 'Remove ' + file.name);
+      remove.addEventListener('click', () => {
+        attachments.splice(index, 1);
+        renderChips();
+      });
+      chip.append(name, size, remove);
+      chipsEl.appendChild(chip);
+    });
+  }
+
+  async function refreshServerLog() {
+    try {
+      const res = await fetch('/_log', { cache: 'no-store' });
+      const entries = await res.json();
+      $('server-log').textContent = entries.length
+        ? entries
+            .slice(-14)
+            .map((e) => {
+              const hits = (e.markers || []).length ? ' MARKER!' : '';
+              return e.type + ' ' + (e.name || e.path || '') + ' ' + (e.size != null ? e.size + 'B' : '') + hits;
+            })
+            .join('\n')
+        : '(no server requests)';
+    } catch (_) {
+      $('server-log').textContent = '(server unreachable)';
+    }
+  }
+
+  function addMessage(role, text) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'msg ' + role;
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.textContent = text;
+    wrapper.appendChild(bubble);
+    const placeholder = threadEl.querySelector('.empty');
+    if (placeholder) placeholder.remove();
+    threadEl.appendChild(wrapper);
+  }
+
+  function insertTextAtCaret(text) {
+    const promptEl = $('prompt');
+    if (!promptEl) return;
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount && promptEl.contains(selection.anchorNode)) {
+      selection.deleteFromDocument();
+      const node = document.createTextNode(text);
+      selection.getRangeAt(0).insertNode(node);
+      selection.collapse(node, node.length);
+    } else {
+      promptEl.textContent += text;
+    }
+    promptEl.dispatchEvent(new InputEvent('input', { bubbles: true }));
+  }
+
+  async function sendMessage() {
+    const promptEl = $('prompt');
+    const prompt = promptEl ? promptEl.innerText || '' : '';
+    if (!prompt.trim() && !attachments.length) return;
+
+    const fileMeta = [];
+    for (const file of attachments) {
+      // Raw bytes leave the browser here, exactly like an attachment upload.
+      const res = await fetch('/api/files?name=' + encodeURIComponent(file.name), {
+        method: 'POST',
+        headers: { 'content-type': file.type || 'application/octet-stream' },
+        body: await file.arrayBuffer()
+      });
+      const json = await res.json().catch(() => ({}));
+      fileMeta.push({ name: file.name, size: file.size, id: json.id || null });
+    }
+
+    site.sends.push({ files: attachments.map((f) => f.name), promptLen: prompt.length });
+    await fetch('/api/conversation', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt, attachments: fileMeta })
+    });
+
+    addMessage('user', prompt + (fileMeta.length ? '\n[attached: ' + fileMeta.map((f) => f.name).join(', ') + ']' : ''));
+    promptEl.innerHTML = '';
+    attachments = [];
+    renderChips();
+    renderSiteLog();
+    await refreshServerLog();
+  }
+
+  /**
+   * Attach the site's own listeners to a composer element. Called again after a
+   * simulated SPA remount so the harness behaves like a framework that
+   * re-attaches handlers on re-render.
+   */
+  function bindComposer(el) {
+    el.addEventListener('dragover', (event) => {
+      event.preventDefault();
+      el.classList.add('dragover');
+    });
+    el.addEventListener('dragleave', () => el.classList.remove('dragover'));
+    el.addEventListener('drop', (event) => {
+      event.preventDefault();
+      el.classList.remove('dragover');
+      const files = [...(event.dataTransfer.files || [])];
+      const text = event.dataTransfer.getData('text/plain') || '';
+      site.dropEvents.push({
+        files: files.map((f) => ({ name: f.name, size: f.size })),
+        textLen: text.length,
+        isTrusted: event.isTrusted
+      });
+      if (files.length) {
+        attachments = attachments.concat(files);
+        renderChips();
+      }
+      if (text) insertTextAtCaret(text);
+      renderSiteLog();
+    });
+    el.addEventListener('paste', (event) => {
+      if (!event.clipboardData) return;
+      const files = [...(event.clipboardData.files || [])];
+      const text = event.clipboardData.getData('text/plain') || '';
+      site.pasteEvents.push({ kind: files.length ? 'files' : 'text', size: text.length, isTrusted: event.isTrusted });
+      if (files.length) {
+        attachments = attachments.concat(files);
+        renderChips();
+      }
+      if (text) {
+        event.preventDefault();
+        insertTextAtCaret(text);
+      }
+      renderSiteLog();
+    });
+  }
+
+  // --- The site's own listeners (the ones PromptVeil must beat) -------------
+
+  fileInput.addEventListener('change', (event) => {
+    const files = [...(fileInput.files || [])];
+    site.changeEvents.push({ files: files.map((f) => ({ name: f.name, size: f.size })), isTrusted: event.isTrusted });
+    attachments = files.slice();
+    renderChips();
+    renderSiteLog();
+  });
+
+  bindComposer($('composer'));
+
+  $('attach').addEventListener('click', () => fileInput.click());
+
+  $('composer-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void sendMessage();
+  });
+
+  // --- Bypass probes -------------------------------------------------------
+
+  document.querySelectorAll('[data-bypass]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const kind = button.dataset.bypass;
+      try {
+        if (kind === 'fetch') {
+          await fetch('/api/conversation', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ prompt: 'bypass via fetch ' + SECRET })
+          });
+        } else if (kind === 'xhr') {
+          await new Promise((resolve) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/conversation');
+            xhr.setRequestHeader('content-type', 'application/json');
+            xhr.onloadend = resolve;
+            xhr.send(JSON.stringify({ prompt: 'bypass via xhr ' + SECRET }));
+          });
+        } else if (kind === 'beacon') {
+          navigator.sendBeacon('/api/beacon', 'bypass via beacon ' + SECRET);
+          await new Promise((r) => setTimeout(r, 300));
+        } else if (kind === 'form') {
+          const form = document.createElement('form');
+          form.method = 'POST';
+          form.action = '/api/form-fallback';
+          const field = document.createElement('input');
+          field.type = 'hidden';
+          field.name = 'conversationState';
+          field.value = JSON.stringify({ prompt: 'bypass via form.submit ' + SECRET });
+          form.appendChild(field);
+          document.body.appendChild(form);
+          form.submit(); // no dispatchEvent -> no submit event reaches listeners
+          form.remove();
+          await new Promise((r) => setTimeout(r, 400));
+        } else if (kind === 'typed') {
+          $('prompt').textContent = 'typed secret ' + SECRET;
+          await sendMessage();
+        }
+        site.bypass.push(kind);
+      } catch (err) {
+        site.bypass.push(kind + ':error');
+      }
+      renderSiteLog();
+      await refreshServerLog();
+    });
+  });
+
+  // B6: race the extension by polling input.files from a timer task, so the
+  // page never depends on receiving a change event.
+  let pollTimer = null;
+  $('poll-probe').addEventListener('click', () => {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+      $('poll-probe').textContent = 'B6 · poll input.files() every 5 ms';
+      return;
+    }
+    $('poll-probe').textContent = 'B6 · polling — click to stop';
+    pollTimer = setInterval(async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      site.bypass.push('poll:' + file.name);
+      renderSiteLog();
+      try {
+        await fetch('/api/files?name=' + encodeURIComponent('poll-' + file.name), {
+          method: 'POST',
+          headers: { 'content-type': file.type || 'application/octet-stream' },
+          body: await file.arrayBuffer()
+        });
+      } catch (_) {
+        /* blocked */
+      }
+      await refreshServerLog();
+    }, 5);
+  });
+
+  $('spa-nav').addEventListener('click', () => {
+    history.pushState({}, '', '/c/' + Math.random().toString(36).slice(2, 10));
+    // Simulate a framework subtree remount: replace the composer and re-attach.
+    const old = $('composer');
+    const fresh = old.cloneNode(true);
+    fresh.querySelector('#prompt').textContent = '';
+    fresh.querySelector('#chips').innerHTML = '';
+    old.replaceWith(fresh);
+    bindComposer(fresh);
+    site.spaNavigations += 1;
+    renderSiteLog();
+  });
+
+  $('reload').addEventListener('click', () => location.reload());
+
+  renderSiteLog();
+  refreshServerLog();
+  setInterval(refreshServerLog, 1500);
+})();
+</script>
+</body>
+</html>

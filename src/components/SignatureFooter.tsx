@@ -209,7 +209,7 @@ export function SignatureFooter() {
       ref={footerRef}
       id="signature"
       className="footer"
-      data-veil-section="8"
+      data-veil-section="10"
       data-veil-signature="idle"
       aria-label="Signature and credits"
     >

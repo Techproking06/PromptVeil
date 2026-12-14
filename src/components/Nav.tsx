@@ -6,10 +6,21 @@ const LINKS = [
   { id: 'risk', index: '01', label: 'Risk' },
   { id: 'transform', index: '02', label: 'Transform' },
   { id: 'architecture', index: '03', label: 'System' },
+  { id: 'install-browser', index: '07', label: 'Install' },
   { id: 'evidence', index: '06', label: 'Evidence' },
 ] as const
 
-const SECTION_IDS = ['risk', 'transform', 'architecture', 'decisions', 'workflows', 'evidence', 'limitations']
+const SECTION_IDS = [
+  'risk',
+  'transform',
+  'architecture',
+  'decisions',
+  'workflows',
+  'evidence',
+  'install-browser',
+  'install-agent',
+  'limitations',
+]
 
 export function Nav() {
   const [scrolled, setScrolled] = useState(false)
@@ -175,7 +186,7 @@ export function Nav() {
       >
         <div className="nav-panel__inner shell">
           <div className="nav-panel__top">
-            <span className="mono">Index / 08 sections</span>
+            <span className="mono">Index / 10 sections</span>
             <button ref={closeRef} type="button" className="nav-panel__close mono" onClick={close}>
               Close
               <span aria-hidden="true">×</span>
@@ -190,8 +201,10 @@ export function Nav() {
               ['decisions', '04', 'Three decisions'],
               ['workflows', '05', 'In practice'],
               ['evidence', '06', 'Evidence'],
-              ['limitations', '07', 'Boundaries'],
-              ['signature', '08', 'Signature'],
+              ['install-browser', '07', 'Install · Browser Guard'],
+              ['install-agent', '08', 'Install · Agent Guard'],
+              ['limitations', '09', 'Boundaries'],
+              ['signature', '10', 'Signature'],
             ].map(([id, index, label]) => (
               <a key={id} href={`#${id}`} onClick={close}>
                 <span className="mono">{index}</span>
