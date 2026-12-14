@@ -89,6 +89,106 @@ Integrates with OpenCode to bring secret protection into supported AI-agent work
 
 Both integrations use the same underlying protection logic rather than maintaining separate detection systems.
 
+## 📦 Downloads & Checksums
+
+Versioned distributable packages live in [`releases/`](releases/) and are served at
+`https://promptveil-site.vercel.app/downloads/` (same artifacts, same hashes).
+Canonical sums: [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt).
+
+| Package | Version | SHA-256 |
+| --- | --- | --- |
+| `promptveil-browser-guard-1.0.0.zip` | 1.0.0 (MV3) | `8b1a9b9530cecf2b06a52878b3aebadf3e24f26ad5f347f973ae91713be2f2a8` |
+| `promptveil-agent-guard-1.0.0.zip` | 1.0.0 | `c7ff9669ba22e515d44e6a411774380a7556763600f79b57e86ab8aaf1c02bdc` |
+
+## 🛠️ Installation
+
+Both products are installed from the website's install sections (GUI / CLI tabs)
+or with the commands below.
+
+### Browser Guard — GUI
+
+1. **Download** `promptveil-browser-guard-1.0.0.zip` (install section, `releases/` or GitHub).
+2. **Verify** the SHA-256 above.
+3. **Extract** — keep the inner `promptveil-browser-guard/` folder.
+4. Open `chrome://extensions` → **Developer mode** → **Load unpacked** → select that folder.
+5. **Pin** PromptVeil and open chatgpt.com: status shows *Protecting* with live
+   Allow / Redact / Block counters; the network guard is armed per tab from the popup.
+
+> Chrome Web Store: not published yet. No store listing link exists until an official listing goes live.
+
+### Browser Guard — CLI (Windows PowerShell)
+
+```powershell
+# 1. Download
+$dest = "$env:USERPROFILE\Downloads\promptveil-browser-guard.zip"
+Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-browser-guard-1.0.0.zip" -OutFile $dest
+
+# 2. Verify — compare with 8b1a9b9530cecf2b06a52878b3aebadf3e24f26ad5f347f973ae91713be2f2a8
+(Get-FileHash $dest -Algorithm SHA256).Hash
+
+# 3. Extract
+Expand-Archive $dest -DestinationPath "$env:USERPROFILE\Downloads\promptveil-browser-guard" -Force
+
+# 4. Open chrome://extensions to complete the one-time unpacked load
+Start-Process "chrome" "chrome://extensions"
+```
+
+**Limitations (accurate):** unpacked-extension loading is a browser UI action by
+design — no browser installs a random folder from the command line; the CLI
+covers download, verification and extraction. Minimum **Chrome 116** (MV3);
+Chrome, Edge, Brave and Arc supported; **Firefox and Safari are not**. DOM
+interception can be detected by pages (`isTrusted` on synthetic replays) and
+the `change` path is racy by construction; the network guard is tab-scoped,
+shows a debugger infobar, and conflicts with DevTools on the same tab. Scans
+are local regex only (13 built-in rules); nothing is uploaded.
+
+### Agent Guard — GUI
+
+1. **Download** `promptveil-agent-guard-1.0.0.zip` and verify its SHA-256.
+2. **Extract** into `<project>/.opencode/plugins/` — OpenCode loads plugin
+   folders from `.opencode/plugins/` automatically on the next start.
+3. **Restart OpenCode** in that project.
+4. **Configure (optional):** create `<project>/.promptveil/policy.json` from the
+   template in the web install section. Fields are validated field-by-field by
+   the shared core; a malformed file falls back to safe defaults and is audited
+   — it never fails open.
+5. **Confirm:** after the first session, `<project>/.promptveil/audit.json`
+   contains a `guard-loaded` lifecycle event, then redacted events (300-entry
+   ring, secret-free).
+
+### Agent Guard — CLI and verify
+
+```powershell
+# 1. Download
+$dest = "$env:USERPROFILE\Downloads\promptveil-agent-guard.zip"
+Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-agent-guard-1.0.0.zip" -OutFile $dest
+
+# 2. Verify — compare with c7ff9669ba22e515d44e6a411774380a7556763600f79b57e86ab8aaf1c02bdc
+(Get-FileHash $dest -Algorithm SHA256).Hash
+
+# 3. Install into your project and register the plugin
+Expand-Archive $dest -DestinationPath "$env:USERPROFILE\Downloads\promptveil-agent-guard" -Force
+# add to <project>/opencode.jsonc:
+#   { "$schema": "https://opencode.ai/config.json",
+#     "plugins": [ ".opencode/plugins/promptveil-agent-guard" ] }
+
+# 4. Verify
+opencode --version                 # OpenCode V2 (verified against 2.0.27)
+Set-Location "$env:USERPROFILE\Downloads\promptveil-agent-guard"
+node agent/tests/agent.test.mjs     # packaged test suite — no OpenCode process needed
+Get-Content "<project>\.promptveil\audit.json"
+```
+
+**Compatibility:** OpenCode **V2** (hooks verified against `@opencode/plugin`
+2.0.27 type shapes); Node 18+. The plugin requests **no permissions** and has
+**zero npm dependencies**. **Limit:** only `permission.evaluate` can hard-deny;
+every other hook is a transform hook — the guard cannot reject operations it
+only rewrites. No OS sandboxing, no network egress control, no universal
+subagent/tool coverage, no reversibility for vault tokens inside sessions.
+Reading files the agent may read is not prevented (results are scrubbed on the
+way back into context). Project-local policy can disable the guard — same trust
+caveat as any project-local plugin.
+
 ## 🎯 Core Principles
 
 | Principle | What it means |
@@ -114,6 +214,16 @@ The website presents selected results from the **frozen v6 evaluation artifacts*
 These results describe the evaluated version and test conditions. They are not universal detection guarantees or claims of production-wide security coverage.
 
 For evaluation figures and methodology, visit the [live website](https://promptveil-site.vercel.app/).
+
+### Current release test results (v1.0.0 packages)
+
+| Suite | Result |
+| --- | --- |
+| Shared core (`core/tests/core.test.mjs`) | 40 passed / 0 failed |
+| Agent Guard mock-host (`agent/tests/agent.test.mjs`) | 29 passed / 0 failed |
+| Browser Guard e2e (DOM + network, headless Chromium) | 43 pass / 0 fail / 1 partial |
+| Website QA (`npm run qa`) | 82/82 |
+| Install-section checks (`npm run qa:install`) | 18/18 |
 
 ## 🔍 Scope & Limitations
 
@@ -146,16 +256,34 @@ These boundaries are important to understanding what PromptVeil does—and what 
 
 - 🌐 **Live Website:** [promptveil-site.vercel.app](https://promptveil-site.vercel.app/)
 - 💻 **Source Code:** [github.com/Techproking06/PromptVeil](https://github.com/Techproking06/PromptVeil)
+- 📦 **Releases:** [`releases/`](releases/) · **Install sections:** the website → *Install · Browser Guard* / *Install · Agent Guard*
 - 👨‍💻 **GitHub Profile:** [Techproking06](https://github.com/Techproking06)
 - 💼 **LinkedIn:** [Aditya Singh Tomar](https://www.linkedin.com/in/aditya-singh-tomar06)
 - 𝕏 **X:** [@Techproking06](https://x.com/Techproking06)
 
-## 👨‍💻 Author
+## 🧩 Development
 
-**Aditya Singh Tomar**
+```
+products/browser-guard/   packaged Browser Guard (extension source = browser/extension)
+products/agent-guard/     packaged Agent Guard (plugin = agent/plugin)
+tools/package.mjs         packs releases/ zips, SHA-256 sums, public/downloads/, src/lib/downloads.ts
+src/                      the website (Vite + React + TypeScript)
+qa/                       website QA suites (functional + install checks)
+```
 
-B.Tech — Mathematics & Computing  
-Madhav Institute of Technology & Science (MITS), Gwalior
+```bash
+npm install
+npm run build          # type-check + production build
+npm run qa              # 82 functional checks (needs `npm run preview`)
+npm run qa:install      # 18 install-section checks
+node tools/package.mjs  # rebuild release zips + checksums
+node products/agent-guard/core/tests/core.test.mjs      # shared core
+node products/agent-guard/agent/tests/agent.test.mjs    # agent guard
+node products/browser-guard/browser/tests/run-tests.mjs # browser guard e2e
+```
+
+The frozen original sources live outside this repository (`Actual PromptVeil Files/`,
+V1–V6); `products/` carries the packaged working copies — rewritten originals never.
 
 ---
 
