@@ -68,7 +68,7 @@ export function GuideStep({
   )
 }
 
-/** Command block with a working copy-to-clipboard button. */
+/** Command block with a working copy-to-clipboard button (icon + feedback). */
 export function CommandBlock({
   lines,
   label,
@@ -103,8 +103,26 @@ export function CommandBlock({
     <div className="icmd">
       <div className="icmd__bar">
         <span className="icmd__hint mono">{label ?? 'terminal'}</span>
-        <button type="button" className="icmd__copy mono" onClick={copy} aria-live="polite">
-          {copied ? 'copied ✓' : 'copy'}
+        <button
+          type="button"
+          className={`icmd__copy mono ${copied ? 'is-copied' : ''}`}
+          onClick={copy}
+          aria-live="polite"
+        >
+          <svg
+            className="icmd__copy-icon"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <rect x="5.2" y="5.2" width="8.2" height="8.2" rx="1.6" />
+            <path d="M10.8 5.2V4A1.2 1.2 0 0 0 9.6 2.8h-5.6A1.2 1.2 0 0 0 2.8 4v5.6A1.2 1.2 0 0 0 4 10.8h1.2" />
+          </svg>
+          {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
       <pre className="icmd__pre mono">

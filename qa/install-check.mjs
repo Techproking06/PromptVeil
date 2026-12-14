@@ -48,7 +48,7 @@ async function main() {
   const bgCopy = bg.locator('.icmd__copy').first()
   await bgCopy.click()
   await page.waitForTimeout(250)
-  check('browser copy button gives feedback', /copied/.test((await bgCopy.textContent()) ?? ''))
+  check('browser copy button gives feedback', /copied/i.test((await bgCopy.textContent()) ?? ''))
   const bgMeta = await bg.locator('.imeta').textContent()
   check('browser limits visible (no universal claim)', (bgMeta?.includes('Chromium-based') ?? false) && (bgMeta?.includes('Not Firefox or Safari') ?? false))
 
@@ -73,7 +73,7 @@ async function main() {
   const agCopy = ag.locator('.icmd__copy').first()
   await agCopy.click()
   await page.waitForTimeout(250)
-  check('agent copy button gives feedback', /copied/.test((await agCopy.textContent()) ?? ''))
+  check('agent copy button gives feedback', /copied/i.test((await agCopy.textContent()) ?? ''))
 
   // 4. Themes, overflow, console
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))

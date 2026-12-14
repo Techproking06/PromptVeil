@@ -188,7 +188,26 @@ html[data-theme='light'] .icmd {
   font-size: 10px;
   letter-spacing: 0.08em;
   cursor: pointer;
-  padding: 3px 4px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: color 160ms ease, background 160ms ease, opacity 200ms ease;
+  opacity: 0.85;
+}
+.icmd__copy:hover {
+  color: var(--cyan-pale);
+  opacity: 1;
+}
+.icmd__copy.is-copied {
+  color: var(--allow);
+  opacity: 1;
+}
+.icmd__copy-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 html[data-theme='light'] .icmd__copy {
   color: var(--violet);
