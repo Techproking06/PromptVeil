@@ -223,7 +223,7 @@ For evaluation figures and methodology, visit the [live website](https://promptv
 | Agent Guard mock-host (`agent/tests/agent.test.mjs`) | 29 passed / 0 failed |
 | Browser Guard e2e (DOM + network, headless Chromium) | 43 pass / 0 fail / 1 partial |
 | Website QA (`npm run qa`) | 82/82 |
-| Install-section checks (`npm run qa:install`) | 18/18 |
+| Install-section checks (`npm run qa:install`) | 19/19 |
 
 ## 🔍 Scope & Limitations
 
@@ -256,7 +256,7 @@ These boundaries are important to understanding what PromptVeil does—and what 
 
 - 🌐 **Live Website:** [promptveil-site.vercel.app](https://promptveil-site.vercel.app/)
 - 💻 **Source Code:** [github.com/Techproking06/PromptVeil](https://github.com/Techproking06/PromptVeil)
-- 📦 **Releases:** [`releases/`](releases/) · **Install sections:** the website → *Install · Browser Guard* / *Install · Agent Guard*
+- 📦 **Releases:** [`releases/`](releases/) · **Install:** the website → *Install* (two product cards, GUI / CLI details)
 - 👨‍💻 **GitHub Profile:** [Techproking06](https://github.com/Techproking06)
 - 💼 **LinkedIn:** [Aditya Singh Tomar](https://www.linkedin.com/in/aditya-singh-tomar06)
 - 𝕏 **X:** [@Techproking06](https://x.com/Techproking06)

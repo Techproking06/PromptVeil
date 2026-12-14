@@ -6,19 +6,18 @@ const LINKS = [
   { id: 'risk', index: '01', label: 'Risk' },
   { id: 'transform', index: '02', label: 'Transform' },
   { id: 'architecture', index: '03', label: 'System' },
-  { id: 'install-browser', index: '07', label: 'Install' },
-  { id: 'evidence', index: '06', label: 'Evidence' },
+  { id: 'install', index: '04', label: 'Install' },
+  { id: 'evidence', index: '05', label: 'Evidence' },
 ] as const
 
 const SECTION_IDS = [
   'risk',
   'transform',
   'architecture',
+  'install',
   'decisions',
   'workflows',
   'evidence',
-  'install-browser',
-  'install-agent',
   'limitations',
 ]
 
@@ -186,7 +185,7 @@ export function Nav() {
       >
         <div className="nav-panel__inner shell">
           <div className="nav-panel__top">
-            <span className="mono">Index / 10 sections</span>
+            <span className="mono">Index / 09 sections</span>
             <button ref={closeRef} type="button" className="nav-panel__close mono" onClick={close}>
               Close
               <span aria-hidden="true">×</span>
@@ -198,13 +197,12 @@ export function Nav() {
               ['risk', '01', 'Everyday risk'],
               ['transform', '02', 'The transformation'],
               ['architecture', '03', 'Architecture'],
-              ['decisions', '04', 'Three decisions'],
-              ['workflows', '05', 'In practice'],
-              ['evidence', '06', 'Evidence'],
-              ['install-browser', '07', 'Install · Browser Guard'],
-              ['install-agent', '08', 'Install · Agent Guard'],
-              ['limitations', '09', 'Boundaries'],
-              ['signature', '10', 'Signature'],
+              ['install', '04', 'Install · the guards'],
+              ['decisions', '05', 'Three decisions'],
+              ['workflows', '06', 'In practice'],
+              ['evidence', '07', 'Evidence'],
+              ['limitations', '08', 'Boundaries'],
+              ['signature', '09', 'Signature'],
             ].map(([id, index, label]) => (
               <a key={id} href={`#${id}`} onClick={close}>
                 <span className="mono">{index}</span>

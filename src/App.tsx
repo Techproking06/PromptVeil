@@ -6,8 +6,7 @@ import { ArchitectureSection } from './components/ArchitectureSection'
 import { DecisionsSection } from './components/DecisionsSection'
 import { WorkflowsSection } from './components/WorkflowsSection'
 import { EvidenceSection } from './components/EvidenceSection'
-import { InstallBrowserSection } from './components/InstallBrowserSection'
-import { InstallAgentSection } from './components/InstallAgentSection'
+import { InstallSection } from './components/InstallSection'
 import { LimitationsSection } from './components/LimitationsSection'
 import { SignatureFooter } from './components/SignatureFooter'
 import { VeilStage } from './components/VeilStage'
@@ -33,11 +32,10 @@ export default function App() {
         <RiskSection />
         <TransformSection />
         <ArchitectureSection />
+        <InstallSection />
         <DecisionsSection />
         <WorkflowsSection />
         <EvidenceSection />
-        <InstallBrowserSection />
-        <InstallAgentSection />
         <LimitationsSection />
       </main>
 

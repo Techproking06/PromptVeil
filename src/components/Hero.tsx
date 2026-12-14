@@ -38,6 +38,12 @@ export function Hero() {
           </p>
 
           <div className="hero__actions" data-hero="5">
+            <a className="button button--install" href="#install">
+              Get PromptVeil
+              <span className="button__arrow" aria-hidden="true">
+                ↓
+              </span>
+            </a>
             <a className="button button--solid" href="#transform">
               See a credential disappear
               <span className="button__arrow" aria-hidden="true">

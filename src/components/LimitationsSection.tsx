@@ -60,7 +60,7 @@ export function LimitationsSection() {
     <section
       id="limitations"
       className="section limits"
-      data-veil-section="9"
+      data-veil-section="8"
       aria-labelledby="limitations-title"
     >
       <div className="shell limits__grid">
