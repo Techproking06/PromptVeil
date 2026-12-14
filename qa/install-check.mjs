@@ -21,61 +21,65 @@ async function main() {
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
   await page.goto(BASE, { waitUntil: 'networkidle' })
 
-  // 1. Hero CTA → install
-  const heroCta = page.locator('.hero a[href="#install"]')
-  check('hero has a Get PromptVeil CTA → #install', (await heroCta.count()) > 0, (await heroCta.textContent())?.trim().slice(0, 24))
-  const ok1 = await page.locator('.hero__actions .hero__title, .hero .button--install').count()
-  check('hero CTA uses the install style', ok1 >= 1)
+  // 1. Exact section header strings
+  const head = await page.locator('#install .eyebrow').textContent()
+  const h2 = await page.locator('#install h2').textContent()
+  const intro = await page.locator('#install .section__intro').textContent()
+  check('label is 04 / Install', (head?.includes('04') ?? false) && (head?.includes('Install') ?? false), head?.trim())
+  check('heading exact', h2?.replace(/\s+/g, ' ') === 'Choose your guard. Download or install.', h2?.replace(/\s+/g, ' '))
+  check('intro exact', intro?.replace(/\s+/g, ' ') === 'Two products, one shared core, three decisions. Pick the guard for your workflow — protection runs locally.')
 
-  // 2. Nav order: 01 RISK / 02 TRANSFORM / 03 SYSTEM / 04 INSTALL / 05 EVIDENCE
-  const navOrder = await page.locator('.nav__links .nav__link').evaluateAll((els) =>
-    els.map((el) => {
-      const index = el.querySelector('.nav__index')?.textContent?.trim() ?? ''
-      const label = (el.textContent ?? '').replace(index, '').trim()
-      return `${index}${label}`
-    })
-  )
-  check('nav order is 01 Risk / 02 Transform / 03 System / 04 Install / 05 Evidence', JSON.stringify(navOrder) === JSON.stringify(['01Risk', '02Transform', '03System', '04Install', '05Evidence']), navOrder.join(' | '))
-
-  // 3. Install section: two product cards
-  const inst = page.locator('#install')
-  check('install section renders', (await inst.count()) === 1)
-  check('two product cards', (await inst.locator('.icard').count()) === 2)
-  const labels = await inst.locator('.icard__action').allTextContents()
-  check('download actions visible', labels.some((t) => t.includes('Download Extension')) && labels.some((t) => t.includes('Download / Install')), labels.map((l) => l.trim().slice(0, 20)).join(' | '))
-
-  for (const [card, file] of [['.icard--browser', 'promptveil-browser-guard-1.0.0.zip'], ['.icard--agent', 'promptveil-agent-guard-1.0.0.zip']]) {
-    const url = await inst.locator(`${card} .icard__action`).getAttribute('href')
-    const res = await page.request.get(BASE + url)
-    check(`${card} download link is real`, res.ok(), `${url} → ${res.status()}`)
-  }
-
-  // 4. Agent one-line CLI command with copy button
-  const oneLine = await inst.locator('.icard--agent .icmd__pre').first().textContent()
-  check('agent one-line install command shown', (oneLine?.includes('Invoke-WebRequest') ?? false) && (oneLine?.includes('opencode\\plugins') ?? false))
-  const copyBtn = inst.locator('.icard--agent .icmd__copy').first()
-  await copyBtn.click()
+  // 2. Browser Guard card — exact copy
+  const bg = page.locator('.icard--browser')
+  check('browser tag', (await bg.locator('.icard__tag').textContent())?.trim() === 'Browser Guard · Web uploads')
+  check('browser title', (await bg.locator('h3').textContent())?.trim() === 'Protect your browser uploads')
+  check('browser description', (await bg.locator('.icard__line').textContent())?.trim() === 'Detects and blocks exposed credentials in files and data sent through supported browser workflows.')
+  const bgBtn = bg.locator('.icard__action')
+  check('primary button says Add to Browser', (await bgBtn.textContent())?.includes('Add to Browser'))
+  const bgUrl = await bgBtn.getAttribute('href')
+  check('browser download is the real zip', (await page.request.get(BASE + bgUrl)).ok(), `${bgUrl} → ${(await page.request.get(BASE + bgUrl)).status()}`)
+  check('browser details summary is Installation Guide', (await bg.locator('summary').textContent())?.includes('Installation Guide'))
+  await bg.locator('summary').click()
   await page.waitForTimeout(300)
-  check('agent copy button gives feedback', /copied/.test((await copyBtn.textContent()) ?? ''))
+  const steps = await bg.locator('.istep h4').allTextContents()
+  check('browser guide has the 5 steps', JSON.stringify(steps.slice(0, 5)) === JSON.stringify(['Download', 'Extract', 'Open extensions', 'Enable Developer mode', 'Load unpacked']), steps.join(' | '))
+  const shortcut = await bg.locator('.icmd__pre').first().textContent()
+  check('chrome://extensions shortcut copyable', shortcut?.includes('chrome://extensions'))
+  const bgCopy = bg.locator('.icmd__copy').first()
+  await bgCopy.click()
+  await page.waitForTimeout(250)
+  check('browser copy button gives feedback', /copied/.test((await bgCopy.textContent()) ?? ''))
+  const bgMeta = await bg.locator('.imeta').textContent()
+  check('browser limits visible (no universal claim)', (bgMeta?.includes('Chromium-based') ?? false) && (bgMeta?.includes('Not Firefox or Safari') ?? false))
 
-  // 5. Expandable details keep GUI/CLI guidance
-  check('details sections present', (await inst.locator('details.idetail').count()) === 2)
-  const first = inst.locator('details.idetail').first()
-  check('details start collapsed', !(await first.getAttribute('open')))
-  await first.locator('summary').click()
-  await page.waitForTimeout(300)
-  check('details expand on click', (await first.getAttribute('open')) !== null)
-  check('GUI guidance inside details', (await first.locator('.isteps').count()) >= 1)
+  // 3. Agent Guard card — exact copy
+  const ag = page.locator('.icard--agent')
+  check('agent tag', (await ag.locator('.icard__tag').textContent())?.trim() === 'Agent Guard · CLI workflows')
+  check('agent title', (await ag.locator('h3').textContent())?.trim() === 'Protect your AI coding workflows')
+  check('agent description', (await ag.locator('.icard__line').textContent())?.trim() === 'Detects and redacts exposed credentials in prompts, tool inputs and shell commands across supported CLI coding-agent workflows.')
+  const agBtn = ag.locator('.icard__action')
+  check('primary button says Download Agent Guard', (await agBtn.textContent())?.includes('Download Agent Guard'))
+  const agUrl = await agBtn.getAttribute('href')
+  check('agent download is the real zip', (await page.request.get(BASE + agUrl)).ok())
+  const quickLine = await ag.locator('.icard__quick-line').textContent()
+  check('quick-install line exact', quickLine?.trim() === 'Install into your CLI agent project with PowerShell:', quickLine?.trim())
+  const oneLine = await ag.locator('.icmd__pre').first().textContent()
+  check('one-line install command shown', (oneLine?.includes('Invoke-WebRequest') ?? false) && (oneLine?.includes('promptveil-agent-guard-1.0.0.zip') ?? false))
+  await ag.locator('summary').click()
+  await page.waitForTimeout(250)
+  const agMeta = await ag.locator('.imeta').textContent()
+  check('OpenCode is the supported integration', agMeta?.includes('OpenCode is the currently supported CLI integration'))
+  check('no unsupported CLI agents advertised', agMeta?.includes('Claude Code') && agMeta?.includes('are not supported'))
+  const agCopy = ag.locator('.icmd__copy').first()
+  await agCopy.click()
+  await page.waitForTimeout(250)
+  check('agent copy button gives feedback', /copied/.test((await agCopy.textContent()) ?? ''))
 
-  // 6. Version + compatibility chips
-  const meta = await inst.locator('.idetail__meta, .icard__action small').first().textContent()
-  check('version/compatibility shown', /1\.0\.0/.test(meta ?? ''))
-
-  // 7. Themes + console + overflow
+  // 4. Themes, overflow, console
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'))
   await page.waitForTimeout(400)
-  const blur = await inst.locator('.icard').first().evaluate((el) => getComputedStyle(el).getPropertyValue('backdrop-filter'))
-  check('cards render glass under light theme', blur.includes('blur'))
+  const blur = await bg.evaluate((el) => getComputedStyle(el).getPropertyValue('backdrop-filter'))
+  check('glass renders under light theme', blur.includes('blur'))
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'))
   check('no console or page errors', errors.length === 0, errors.slice(0, 3).join(' | '))
 

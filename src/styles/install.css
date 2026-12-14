@@ -616,6 +616,16 @@ html[data-theme='light'] .icard__quick-line code {
   font-size: 15px;
   line-height: 1;
 }
+.idetail__title {
+  margin: 16px 0 6px;
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.idetail__title:first-child {
+  margin-top: 6px;
+}
 .idetail__body {
   padding: 0 18px 20px;
   border-top: 1px dashed var(--line);

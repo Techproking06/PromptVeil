@@ -107,7 +107,7 @@ or with the commands below.
 
 ### Browser Guard — GUI
 
-1. **Download** `promptveil-browser-guard-1.0.0.zip` (install section, `releases/` or GitHub).
+1. **Download** — click **Add to Browser** in the Install section (`promptveil-browser-guard-1.0.0.zip`).
 2. **Verify** the SHA-256 above.
 3. **Extract** — keep the inner `promptveil-browser-guard/` folder.
 4. Open `chrome://extensions` → **Developer mode** → **Load unpacked** → select that folder.
@@ -223,7 +223,7 @@ For evaluation figures and methodology, visit the [live website](https://promptv
 | Agent Guard mock-host (`agent/tests/agent.test.mjs`) | 29 passed / 0 failed |
 | Browser Guard e2e (DOM + network, headless Chromium) | 43 pass / 0 fail / 1 partial |
 | Website QA (`npm run qa`) | 82/82 |
-| Install-section checks (`npm run qa:install`) | 19/19 |
+| Install-section checks (`npm run qa:install`) | 27/27 |
 
 ## 🔍 Scope & Limitations
 
