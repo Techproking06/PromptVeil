@@ -11,10 +11,10 @@
  * Uses the Windows/system tar (bsdtar) in zip mode — no npm dependencies.
  */
 import { createHash } from 'node:crypto';
-import { deflateRawSync, crc32 } from 'node:zlib';
-import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -67,93 +67,39 @@ async function sha256(file) {
   return createHash('sha256').update(data).digest('hex');
 }
 
-/** Deterministic zip writer (deflate; DOS timestamps fixed). Returns a Buffer. */
-async function zipPack(dir, folder) {
-  const files = [];
-  async function walk(base) {
-    for (const entry of await readdir(base, { withFileTypes: true })) {
-      const abs = join(base, entry.name);
-      if (entry.isDirectory()) {
-        await walk(abs);
-      } else if (entry.isFile()) {
-        files.push(abs);
-      }
-    }
+/**
+ * Build the archive with the standard Python zipfile implementation
+ * (tools/zipdir.py). Replaces the previous custom writer, whose local file
+ * headers carried wrong flags/method bytes (flags=8, method=0 with deflate
+ * payloads) — rejected by strict readers (bsdtar tar, 7-Zip).
+ */
+function zipWithPython(directory, arcRoot, out) {
+  const result = spawnSync(
+    process.env.PYTHON || 'python',
+    [join(here, 'zipdir.py'), directory, arcRoot, out],
+    { encoding: 'utf8' }
+  );
+  if (result.status !== 0) {
+    throw new Error(`python zipdir.py failed (${result.status}): ${(result.stderr || '').slice(0, 400)}`);
   }
-  await walk(dir);
-  files.sort();
-
-  const chunks = [];
-  const central = [];
-  let offset = 0;
-  for (const abs of files) {
-    const name = `${folder}/${relative(dir, abs).replace(/\\/g, '/')}`;
-    const data = await readFile(abs);
-    const comp = deflateRawSync(data);
-    const nameBuf = Buffer.from(name, 'utf8');
-    const local = Buffer.alloc(30);
-    local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
-    local.writeUInt16LE(8, 6);
-    local.writeUInt32LE(crc32(data), 14);
-    local.writeUInt32LE(comp.length, 18);
-    local.writeUInt32LE(data.length, 22);
-    local.writeUInt16LE(nameBuf.length, 26);
-    chunks.push(local, nameBuf, comp);
-
-    const entry = Buffer.alloc(46);
-    entry.writeUInt32LE(0x02014b50, 0);
-    entry.writeUInt16LE(20, 4);
-    entry.writeUInt16LE(20, 6);
-    entry.writeUInt16LE(8, 10);
-    entry.writeUInt32LE(crc32(data), 16);
-    entry.writeUInt32LE(comp.length, 20);
-    entry.writeUInt32LE(data.length, 24);
-    entry.writeUInt16LE(nameBuf.length, 28);
-    entry.writeUInt32LE(offset, 42);
-    central.push(entry, nameBuf);
-    offset += 30 + nameBuf.length + comp.length;
-  }
-
-  const centralSize = central.reduce((n, b) => n + b.length, 0);
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(files.length, 8);
-  eocd.writeUInt16LE(files.length, 10);
-  eocd.writeUInt32LE(centralSize, 12);
-  eocd.writeUInt32LE(offset, 16);
-  return Buffer.concat([...chunks, ...central, eocd]);
 }
 
-/** Read entry names straight back out of the zip's central directory. */
-function zipEntryNames(buffer) {
-  const eocd = buffer.length - 22;
-  const count = buffer.readUInt16LE(eocd + 10);
-  const names = [];
-  let pos = buffer.readUInt32LE(eocd + 16);
-  for (let i = 0; i < count; i++) {
-    if (buffer.readUInt32LE(pos) !== 0x02014b50) throw new Error('corrupt central directory');
-    const nameLen = buffer.readUInt16LE(pos + 28);
-    names.push(buffer.toString('utf8', pos + 46, pos + 46 + nameLen));
-    pos += 46 + nameLen + buffer.readUInt16LE(pos + 30) + buffer.readUInt16LE(pos + 32);
-  }
-  return names;
-}
+/** Entry names read back with Python's zipfile. */
+const script = "import sys,zipfile; print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))";
 
 async function pack(product) {
   if (!existsSync(product.dir)) throw new Error(`missing product tree: ${product.dir}`);
   const stage = join(RELEASES, `.stage-${product.id}`);
   await rm(stage, { recursive: true, force: true });
   await cp(product.dir, stage, { recursive: true });
-  const zip = await zipPack(stage, product.id);
   const out = join(RELEASES, `${product.id}-${product.version}.zip`);
-  await writeFile(out, zip);
+  zipWithPython(stage, product.id, out);
   await rm(stage, { recursive: true, force: true });
-  return { out, buffer: zip };
+  const list = spawnSync(process.env.PYTHON || 'python', ['-c', script, out], { encoding: 'utf8' });
+  return { out, names: list.stdout.split(/\r?\n/).filter(Boolean) };
 }
 
-function verifyZip(buffer, product) {
-  const names = zipEntryNames(buffer);
+function verifyZip(names, product) {
   const missing = product.mustContain.filter((name) => !names.includes(`${product.id}/${name}`));
   if (missing.length) throw new Error(`${product.id}: zip is missing ${missing.join(', ')}`);
   return names;
@@ -166,10 +112,10 @@ const summary = {};
 const sums = [];
 
 for (const product of PRODUCTS) {
-  const { out, buffer } = await pack(product);
-  const names = verifyZip(buffer, product);
+  const { out, names } = await pack(product);
+  verifyZip(names, product);
   const hash = await sha256(out);
-  const size = buffer.length;
+  const size = (await readFile(out)).length;
   await writeFile(`${out}.sha256`, `${hash}  ${product.id}-${product.version}.zip\n`, 'utf8');
   await cp(out, join(DOWNLOADS, `${product.id}-${product.version}.zip`));
   await cp(`${out}.sha256`, join(DOWNLOADS, `${product.id}-${product.version}.zip.sha256`));

@@ -17,7 +17,7 @@ CLI (PowerShell):
 ```powershell
 $dest = "$env:USERPROFILE\Downloads\promptveil-browser-guard.zip"
 Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-browser-guard-1.0.0.zip" -OutFile $dest
-(Get-FileHash $dest -Algorithm SHA256).Hash   # → 8b1a9b9530cecf2b06a52878b3aebadf3e24f26ad5f347f973ae91713be2f2a8
+(Get-FileHash $dest -Algorithm SHA256).Hash   # → db2bee9ea3d60c495f8e6ba789146a9aab62682df55fdc0ed238c2c9fad289f7
 Expand-Archive $dest -DestinationPath "$env:USERPROFILE\Downloads\promptveil-browser-guard" -Force
 Start-Process "chrome" "chrome://extensions"  # one-time unpacked load (browser UI by design)
 ```

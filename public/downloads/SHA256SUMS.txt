@@ -1,2 +1,2 @@
-8b1a9b9530cecf2b06a52878b3aebadf3e24f26ad5f347f973ae91713be2f2a8  promptveil-browser-guard-1.0.0.zip
-c7ff9669ba22e515d44e6a411774380a7556763600f79b57e86ab8aaf1c02bdc  promptveil-agent-guard-1.0.0.zip
+db2bee9ea3d60c495f8e6ba789146a9aab62682df55fdc0ed238c2c9fad289f7  promptveil-browser-guard-1.0.0.zip
+cf95b2d1248191d2ad4310d2a7f7997a160196926565e2a829410299fd6130ba  promptveil-agent-guard-1.0.0.zip

@@ -97,8 +97,8 @@ Canonical sums: [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt).
 
 | Package | Version | SHA-256 |
 | --- | --- | --- |
-| `promptveil-browser-guard-1.0.0.zip` | 1.0.0 (MV3) | `8b1a9b9530cecf2b06a52878b3aebadf3e24f26ad5f347f973ae91713be2f2a8` |
-| `promptveil-agent-guard-1.0.0.zip` | 1.0.0 | `c7ff9669ba22e515d44e6a411774380a7556763600f79b57e86ab8aaf1c02bdc` |
+| `promptveil-browser-guard-1.0.0.zip` | 1.0.0 (MV3) | `db2bee9ea3d60c495f8e6ba789146a9aab62682df55fdc0ed238c2c9fad289f7` |
+| `promptveil-agent-guard-1.0.0.zip` | 1.0.0 | `cf95b2d1248191d2ad4310d2a7f7997a160196926565e2a829410299fd6130ba` |
 
 ## 🛠️ Installation
 
@@ -123,7 +123,7 @@ or with the commands below.
 $dest = "$env:USERPROFILE\Downloads\promptveil-browser-guard.zip"
 Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-browser-guard-1.0.0.zip" -OutFile $dest
 
-# 2. Verify — compare with 8b1a9b9530cecf2b06a52878b3aebadf3e24f26ad5f347f973ae91713be2f2a8
+# 2. Verify — compare with db2bee9ea3d60c495f8e6ba789146a9aab62682df55fdc0ed238c2c9fad289f7
 (Get-FileHash $dest -Algorithm SHA256).Hash
 
 # 3. Extract
@@ -163,7 +163,7 @@ are local regex only (13 built-in rules); nothing is uploaded.
 $dest = "$env:USERPROFILE\Downloads\promptveil-agent-guard.zip"
 Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-agent-guard-1.0.0.zip" -OutFile $dest
 
-# 2. Verify — compare with c7ff9669ba22e515d44e6a411774380a7556763600f79b57e86ab8aaf1c02bdc
+# 2. Verify — compare with cf95b2d1248191d2ad4310d2a7f7997a160196926565e2a829410299fd6130ba
 (Get-FileHash $dest -Algorithm SHA256).Hash
 
 # 3. Install into your project and register the plugin

@@ -20,7 +20,7 @@ CLI:
 ```powershell
 $dest = "$env:USERPROFILE\Downloads\promptveil-agent-guard.zip"
 Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-agent-guard-1.0.0.zip" -OutFile $dest
-(Get-FileHash $dest -Algorithm SHA256).Hash   # → c7ff9669ba22e515d44e6a411774380a7556763600f79b57e86ab8aaf1c02bdc
+(Get-FileHash $dest -Algorithm SHA256).Hash   # → cf95b2d1248191d2ad4310d2a7f7997a160196926565e2a829410299fd6130ba
 Expand-Archive $dest -DestinationPath "$env:USERPROFILE\Downloads\promptveil-agent-guard" -Force
 # register in the project: .opencode/plugins/promptveil-agent-guard (auto-load)
 # or opencode.jsonc: "plugins": [ "./opencode/plugins/promptveil-agent-guard" ]
