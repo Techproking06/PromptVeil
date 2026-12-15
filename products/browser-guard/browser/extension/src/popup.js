@@ -8,7 +8,6 @@
   const D = PV.detector;
   let config = PV.config.normalize(null);
   let activeTabId = null;
-  let guardError = null;
 
   const $ = (id) => document.getElementById(id);
   const TOGGLES = {
@@ -149,16 +148,21 @@
     );
   }
 
-  function guardLabel(state, tabId) {
+  function guardLabel(state, tabId, status) {
     if (tabId == null) return 'No active tab';
-    if (!state) return 'Not armed on this tab';
+    if (state && state.error) return 'Failed: ' + state.error;
+    if (!state) {
+      if (status && status.enabled === false) return 'Paused — Master switch is off';
+      if (status && status.supported === false) return 'Not available on this tab';
+      return 'Inactive on this tab';
+    }
     if (!state.attached) {
       return 'Inactive — guard detached' + (state.detachedReason ? ` (${state.detachedReason})` : '');
     }
     if (!state.fetchEnabled) return 'Attached — interception not enabled';
-    if (!state.pausedCount) return 'Armed — no matching requests seen yet';
+    if (!state.pausedCount) return 'Active — watching outbound requests';
     const noun = state.pausedCount === 1 ? 'request' : 'requests';
-    return `Armed — ${state.pausedCount} ${noun} matched, ${state.blockedCount} blocked`;
+    return `Active — ${state.pausedCount} ${noun} matched, ${state.blockedCount} blocked`;
   }
 
   function guardDetail(state) {
@@ -217,15 +221,10 @@
 
     const status = await send({ type: 'guard-status', tabId: activeTabId });
     const guard = status.state || null;
-    const armed = !!(guard && guard.attached && guard.fetchEnabled);
-    if (armed) guardError = null;
+    const armed = !!(guard && guard.attached && guard.fetchEnabled && !guard.error);
     $('guard-dot').className = 'dot' + (armed ? ' armed' : '');
-    $('guard-text').textContent = guardError ? 'Failed: ' + guardError : guardLabel(guard, activeTabId);
-    $('guard-detail').textContent = guardError ? '' : guardDetail(guard);
-    const toggle = $('guard-toggle');
-    toggle.textContent = armed ? 'Disarm' : 'Arm';
-    toggle.dataset.armed = armed ? 'true' : 'false';
-    toggle.disabled = activeTabId == null;
+    $('guard-text').textContent = guardLabel(guard, activeTabId, status);
+    $('guard-detail').textContent = guard && guard.error ? '' : guardDetail(guard);
 
     renderVault(await send({ type: 'pv-vault-status' }));
   }
@@ -237,21 +236,6 @@
       void saveConfig({ [key]: event.target.checked });
     });
   }
-
-  $('guard-toggle').addEventListener('click', async () => {
-    if (activeTabId == null) return;
-    const status = await send({ type: 'guard-status', tabId: activeTabId });
-    const guard = status.state || null;
-    const armed = !!(guard && guard.attached && guard.fetchEnabled);
-    guardError = null;
-    $('guard-toggle').disabled = true;
-    const result = armed
-      ? await send({ type: 'guard-disable', tabId: activeTabId })
-      : await send({ type: 'guard-enable', tabId: activeTabId });
-    if (!result.ok) guardError = result.error || 'unknown';
-    $('guard-toggle').disabled = false;
-    await renderState();
-  });
 
   $('vault-clear').addEventListener('click', async () => {
     await send({ type: 'pv-vault-clear' });
@@ -288,8 +272,22 @@
   initTheme();
 
   (async () => {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    activeTabId = tab && tab.id != null ? tab.id : null;
+    let requestedTabId = null;
+    try {
+      const raw = new URLSearchParams(window.location.search).get('tabId');
+      if (raw != null) {
+        const parsed = Number(raw);
+        if (Number.isInteger(parsed)) requestedTabId = parsed;
+      }
+    } catch (_) {
+      /* no query string */
+    }
+    if (requestedTabId != null) {
+      activeTabId = requestedTabId;
+    } else {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      activeTabId = tab && tab.id != null ? tab.id : null;
+    }
     await loadConfig();
     await renderState();
   })();

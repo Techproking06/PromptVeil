@@ -46,7 +46,7 @@ function BrowserGuide() {
         <GuideStep index="4" title="Enable Developer mode" copy="Turn on Developer mode (top-right of that page)." />
         <GuideStep index="5" title="Load unpacked" copy="Click Load unpacked and select the extracted Browser Guard extension folder — the one that directly contains manifest.json." />
       </ol>
-      <GuideStep index="6" title="Done" copy="Pin it, open chatgpt.com, and arm the network guard from the popup. Nothing installs automatically — this manual load is how unpacked extensions work." />
+      <GuideStep index="6" title="Done" copy="Pin it and open chatgpt.com — protection starts automatically while the Master switch is on, with no manual arm step. Drag the bottom capsule to reposition it; click it to open the extension popup. The one-time unpacked load itself stays manual, as browsers require." />
     </>
   )
 }
@@ -95,7 +95,7 @@ function BrowserCard() {
                 { k: 'Host pages', v: 'ChatGPT Web (chatgpt.com) — other sites are not covered' },
                 { k: 'Permissions', v: 'storage + debugger · nothing is uploaded' },
                 { k: 'Checksum', v: BROWSER_GUARD.sha256 },
-                { k: 'Boundaries', v: 'tab-scoped network guard; DOM replay is page-observable; not universal protection' },
+                { k: 'Boundaries', v: 'tab-scoped auto network guard (Master switch pauses); click capsule for popup (Chrome 127+ native, 116–126 popup window); DOM replay is page-observable; not universal protection' },
               ]}
             />
           </div>

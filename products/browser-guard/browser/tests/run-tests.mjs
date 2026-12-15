@@ -64,19 +64,26 @@ const extDir = await buildTestExtension();
 const userDataDir = await mkdtemp(join(tmpdir(), 'pv-profile-'));
 const { server } = await startServer(PORT);
 
-const context = await chromium.launchPersistentContext(userDataDir, {
-  executablePath: CHROME,
-  headless: true,
-  args: [
-    `--disable-extensions-except=${extDir}`,
-    `--load-extension=${extDir}`,
-    '--no-first-run',
-    '--no-default-browser-check'
-  ]
-});
+let context;
+let worker;
+async function launchBrowser() {
+  context = await chromium.launchPersistentContext(userDataDir, {
+    executablePath: CHROME,
+    headless: true,
+    args: [
+      `--disable-extensions-except=${extDir}`,
+      `--load-extension=${extDir}`,
+      '--no-first-run',
+      '--no-default-browser-check'
+    ]
+  });
+  let [sw] = context.serviceWorkers();
+  if (!sw) sw = await context.waitForEvent('serviceworker', { timeout: 20000 });
+  worker = sw;
+  return worker;
+}
 
-let [worker] = context.serviceWorkers();
-if (!worker) worker = await context.waitForEvent('serviceworker', { timeout: 20000 });
+await launchBrowser();
 const extensionId = new URL(worker.url()).host;
 console.log(`[setup] extension ${extensionId} loaded from ${extDir}\n`);
 
@@ -128,27 +135,98 @@ async function freshPage() {
   return page;
 }
 
-async function armGuard() {
+async function pageTabId(page) {
+  const raw = Number(await page.getAttribute('#promptveil-root', 'data-pv-tab'));
+  return Number.isFinite(raw) ? raw : null;
+}
+
+async function resolveHarnessTabId(target) {
+  if (typeof target === 'number' && Number.isFinite(target)) return target;
+  if (target && typeof target.getAttribute === 'function') return pageTabId(target);
   return worker.evaluate(async (origin) => {
     const tabs = await chrome.tabs.query({ url: origin });
-    const armed = [];
-    for (const tab of tabs) {
-      try {
-        await enableGuard(tab.id);
-        armed.push(tab.id);
-      } catch (err) {
-        return { ok: false, error: String(err && err.message) };
-      }
-    }
-    return { ok: armed.length > 0, armed };
+    return tabs[0] ? tabs[0].id : null;
   }, BASE + '/*');
 }
 
+async function guardState(tabId) {
+  return worker.evaluate((id) => {
+    const state = guards.get(id);
+    return state ? { ...state } : null;
+  }, tabId);
+}
+
+async function waitForGuardState(tabId, predicate, timeout = 10000) {
+  const start = Date.now();
+  let state = null;
+  while (Date.now() - start < timeout) {
+    state = await guardState(tabId);
+    if (state && predicate(state)) return state;
+    await sleep(100);
+  }
+  return null;
+}
+
+async function waitForNoGuard(tabId, timeout = 6000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    if (!(await guardState(tabId))) return true;
+    await sleep(100);
+  }
+  return false;
+}
+
+async function canDebugTab(tabId) {
+  return worker.evaluate(async (id) => {
+    try {
+      await chrome.debugger.sendCommand({ tabId: id }, 'Network.enable', {});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }, tabId);
+}
+
+/**
+ * Waits for the automatic manager to attach without triggering it manually.
+ * Fresh supported tabs should reach attached+Fetch-enabled on their own.
+ */
+async function armGuard(target = null, options = {}) {
+  const tabId = await resolveHarnessTabId(target);
+  if (tabId == null) return { ok: false, armed: [], error: 'no harness tab found' };
+  const timeout = options.timeout || 10000;
+  const start = Date.now();
+  let state = null;
+  while (Date.now() - start < timeout) {
+    state = await guardState(tabId);
+    const patternsOk =
+      !options.patterns || options.patterns.every((p) => (state?.patterns || []).includes(p));
+    if (state && state.attached && state.fetchEnabled && !state.error && patternsOk) {
+      return { ok: true, armed: [tabId], state };
+    }
+    await sleep(120);
+  }
+  state = await guardState(tabId);
+  return {
+    ok: false,
+    armed: [],
+    error: (state && state.error) || 'guard did not attach automatically',
+    state
+  };
+}
+
+async function disarmTab(tabId) {
+  await worker.evaluate(async (id) => {
+    suppressTab(id);
+    await disableGuard(id);
+  }, tabId);
+}
+
 async function disarmAll() {
-  await worker.evaluate(async (origin) => {
-    const tabs = await chrome.tabs.query({ url: origin });
-    for (const tab of tabs) await disableGuard(tab.id);
-  }, BASE + '/*');
+  await worker.evaluate(async () => {
+    clearSuppressedTabs();
+    await disableAllGuards();
+  });
 }
 
 async function setNetworkPatterns(patterns) {
@@ -158,11 +236,11 @@ async function setNetworkPatterns(patterns) {
   }, patterns);
 }
 
-async function guardState(tabId) {
-  return worker.evaluate((id) => {
-    const state = guards.get(id);
-    return state ? { ...state } : null;
-  }, tabId);
+async function setEnabled(enabled) {
+  await worker.evaluate(async (value) => {
+    const { config } = await chrome.storage.local.get('config');
+    await chrome.storage.local.set({ config: { ...(config || {}), enabled: value } });
+  }, enabled);
 }
 
 async function openPopupTab() {
@@ -173,6 +251,66 @@ async function openPopupTab() {
   await page.waitForLoadState('domcontentloaded');
   await page.waitForSelector('#guard-text', { timeout: 10000 });
   return page;
+}
+
+async function openPopupForTab(tabId) {
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(String(error)));
+  await page.goto(`chrome-extension://${extensionId}/src/popup.html?tabId=${encodeURIComponent(String(tabId))}`);
+  await page.waitForSelector('#guard-text', { timeout: 10000 });
+  await sleep(650);
+  return { page, errors };
+}
+
+async function popupContexts() {
+  return worker.evaluate(async () => {
+    try {
+      const contexts = await chrome.runtime.getContexts({ contextTypes: ['POPUP'] });
+      return contexts.map((c) => ({ type: c.contextType, url: c.documentUrl, windowId: c.windowId }));
+    } catch (_) {
+      return [];
+    }
+  });
+}
+
+async function capsuleProbe(page) {
+  const probeState = await probe(page);
+  return probeState && probeState.capsule ? probeState.capsule : null;
+}
+
+async function waitForCapsule(page, predicate, timeout = 6000) {
+  const start = Date.now();
+  let cap = null;
+  while (Date.now() - start < timeout) {
+    cap = await capsuleProbe(page);
+    if (cap && predicate(cap)) return cap;
+    await sleep(100);
+  }
+  return null;
+}
+
+async function waitForProbe(page, predicate, timeout = 6000) {
+  const start = Date.now();
+  let p = null;
+  while (Date.now() - start < timeout) {
+    p = await probe(page);
+    if (p && predicate(p)) return p;
+    await sleep(100);
+  }
+  return null;
+}
+
+async function secretFetch(page, label = 'probe') {
+  await page
+    .evaluate(async ({ secret, tag }) => {
+      await fetch('/api/conversation', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ prompt: tag + ' ' + secret })
+      }).catch(() => {});
+    }, { secret: MARKERS.openai, tag: label })
+    .catch(() => {});
 }
 
 // The block dialog lives in a closed shadow root, so the page (and Playwright's
@@ -937,6 +1075,9 @@ async function main() {
       failClosed: document.getElementById('failclosed').checked,
       activityRows: document.querySelectorAll('#events .event').length,
       guardLabel: document.getElementById('guard-text').textContent,
+      hasArmButton: !!document.getElementById('guard-toggle'),
+      armAffordances: document.querySelectorAll('[data-armed], #guard-toggle').length,
+      hint: document.querySelector('[aria-labelledby="t-network"] .row__hint').textContent.replace(/\s+/g, ' ').trim(),
       theme: document.documentElement.getAttribute('data-theme')
     }));
     const ok =
@@ -945,13 +1086,16 @@ async function main() {
       state.failClosed === true &&
       state.activityRows > 0 &&
       ['Protecting', 'Blocking', 'Off'].includes(state.label.trim()) &&
-      ['dark', 'light'].includes(state.theme);
+      ['dark', 'light'].includes(state.theme) &&
+      state.hasArmButton === false &&
+      state.armAffordances === 0 &&
+      /Activates automatically/i.test(state.hint);
     record({
       id: 'P1',
       layer: 'ui',
-      name: 'Popup renders, reflects config, and shows the redacted activity log',
-      expected: 'no page errors, toggles bound to storage, events listed',
-      observed: `errors=${errors.length} label=${state.label} enabled=${state.enabled} failClosed=${state.failClosed} rows=${state.activityRows} theme=${state.theme}`,
+      name: 'Popup renders, reflects config, removes manual Arm UI, and shows the redacted activity log',
+      expected: 'no page errors, toggles bound to storage, events listed, no Arm button/arming UI',
+      observed: `errors=${errors.length} label=${state.label} enabled=${state.enabled} failClosed=${state.failClosed} rows=${state.activityRows} theme=${state.theme} armButton=${state.hasArmButton} hintAuto=${/Activates automatically/i.test(state.hint)}`,
       status: ok ? 'PASS' : 'FAIL',
       evidence: { ...state, errors }
     });
@@ -963,7 +1107,12 @@ async function main() {
     const outcomes = {};
     for (const kind of ['fetch', 'xhr', 'beacon', 'typed']) {
       const page = await freshPage();
-      const t0 = await reset();
+      const tabId = await pageTabId(page);
+      // Automatic protection attaches on supported tabs, so detach it and
+      // suppress retries for this DOM-only control.
+      await armGuard(tabId, { timeout: 5000 });
+      await disarmTab(tabId);
+      await reset();
       await page.click(`[data-bypass="${kind}"]`);
       await sleep(900);
       outcomes[kind] = markersInServerLog().length > 0;
@@ -982,80 +1131,83 @@ async function main() {
     });
   }
 
-  // --- G1/G2 arm-time URL coverage
+  // --- G1/G2/G7 coverage + automatic activation
   if (!SKIP_NET) {
     {
       const page = await freshPage();
+      const tabId = await pageTabId(page);
+      const initial = await armGuard(tabId, { timeout: 6000 });
       await setNetworkPatterns(['*://chatgpt.com/backend-api/*']);
-      const tabId = await worker.evaluate(async (origin) => {
-        const tabs = await chrome.tabs.query({ url: origin });
-        return tabs[0] ? tabs[0].id : null;
-      }, BASE + '/*');
-      let error = null;
-      try {
-        await worker.evaluate((id) => enableGuard(id), tabId);
-      } catch (err) {
-        error = String(err && err.message);
-      }
+      const failed = await waitForGuardState(
+        tabId,
+        (s) => !s.attached && /no configured pattern covers/i.test(s.error || ''),
+        6000
+      );
       const state = await guardState(tabId);
-      // TargetInfo.attached is also true for Playwright's own CDP session, so
-      // probe the extension's session directly: an unattached extension cannot
-      // send debugger commands.
-      const stillAttached = await worker.evaluate(async (id) => {
-        try {
-          await chrome.debugger.sendCommand({ tabId: id }, 'Network.enable', {});
-          return true;
-        } catch (_) {
-          return false;
-        }
-      }, tabId);
-      const ok = !!error && /no configured pattern covers/i.test(error) && !state && !stillAttached;
-      const popup = await openPopupTab();
-      await sleep(500);
-      await popup.click('#guard-toggle');
-      await sleep(700);
-      const uiText = await popup.evaluate(() => document.getElementById('guard-text').textContent);
-      await popup.close();
-      const uiOk = /^Failed:/.test(uiText) && /no configured pattern covers/i.test(uiText);
+      const stillAttached = await canDebugTab(tabId);
+      const popupInfo = await openPopupForTab(tabId);
+      const ui = await popupInfo.page.evaluate(() => ({
+        text: document.getElementById('guard-text').textContent,
+        detail: document.getElementById('guard-detail').textContent,
+        hasArmButton: !!document.getElementById('guard-toggle')
+      }));
+      await popupInfo.page.close();
+      const ok =
+        initial.ok &&
+        !!failed &&
+        !!state &&
+        state.attached === false &&
+        state.fetchEnabled === false &&
+        /no configured pattern covers/i.test(state.error || '') &&
+        !stillAttached &&
+        popupInfo.errors.length === 0 &&
+        /^Failed:/.test(ui.text) &&
+        /no configured pattern covers/i.test(ui.text) &&
+        ui.hasArmButton === false;
       record({
         id: 'G1',
         layer: 'network',
-        name: 'Arm refused when no configured pattern covers the tab URL',
-        expected: 'clear error in the API and popup, no debugger attachment, no Armed state',
-        observed: `error=${error ? 'yes' : 'none'} extensionAttached=${stillAttached} state=${state ? 'present' : 'none'} ui="${uiText}"`,
-        status: ok && uiOk ? 'PASS' : 'FAIL',
-        evidence: { error, stillAttached, state, uiText }
+        name: 'Automatic protection refuses when no configured pattern covers the tab URL',
+        expected: 'guard detaches, never shows Active, popup shows Failed with coverage error, no Arm button',
+        observed: `initialAttached=${initial.ok} stateError=${state?.error ? 'yes' : 'none'} attached=${state?.attached} extensionAttached=${stillAttached} ui="${ui.text}" armButton=${ui.hasArmButton}`,
+        status: ok ? 'PASS' : 'FAIL',
+        evidence: { initial, state, stillAttached, uiText: ui.text, uiDetail: ui.detail, uiErrors: popupInfo.errors }
       });
       await page.close();
+      await setNetworkPatterns(['*://127.0.0.1:8787/*']);
     }
 
     {
       const page = await freshPage();
-      await setNetworkPatterns(['*://127.0.0.1:8787/*']);
-      const armed = await armGuard();
-      const state = armed.ok ? await guardState(armed.armed[0]) : null;
+      await armGuard(page, { patterns: ['*://127.0.0.1:8787/*'] });
+      const tabId = await pageTabId(page);
+      const state = await guardState(tabId);
+      const extensionAttached = await canDebugTab(tabId);
       const ok =
-        armed.ok &&
         !!state &&
         state.attached === true &&
         state.fetchEnabled === true &&
+        state.automatic === true &&
+        state.error == null &&
         Array.isArray(state.patterns) &&
-        state.patterns.includes('*://127.0.0.1:8787/*');
+        state.patterns.includes('*://127.0.0.1:8787/*') &&
+        extensionAttached;
       record({
         id: 'G2',
         layer: 'network',
-        name: 'Arm succeeds when a configured pattern covers the tab URL',
-        expected: 'attached, Fetch enabled, coverage recorded',
-        observed: `armed=${armed.ok} fetch=${state?.fetchEnabled} patterns=${state?.patterns?.length ?? 0}`,
+        name: 'Automatic protection attaches when a configured pattern covers the tab URL',
+        expected: 'attached without manual arming, Fetch enabled, coverage recorded',
+        observed: `attached=${state?.attached} automatic=${state?.automatic} fetch=${state?.fetchEnabled} patterns=${state?.patterns?.length ?? 0} debuggerAttached=${extensionAttached}`,
         status: ok ? 'PASS' : 'FAIL',
-        evidence: { armed, state }
+        evidence: { state, extensionAttached }
       });
       await page.close();
     }
     {
       const page = await freshPage();
+      await armGuard(page, { patterns: ['*://127.0.0.1:8787/*'] });
       await setNetworkPatterns(['*://127.0.0.1:8787/api/*']);
-      const armed = await armGuard();
+      const armed = await armGuard(page, { patterns: ['*://127.0.0.1:8787/api/*'] });
       const state = armed.ok ? await guardState(armed.armed[0]) : null;
       const ok =
         armed.ok &&
@@ -1066,8 +1218,8 @@ async function main() {
       record({
         id: 'G7',
         layer: 'network',
-        name: 'Path-scoped pattern covers the tab origin',
-        expected: 'arming allowed for the tab site even though the pattern targets an API path',
+        name: 'Path-scoped pattern covers the tab origin and re-arms automatically',
+        expected: 'guard allowed for the tab site even though the pattern targets an API path; config change re-syncs',
         observed: `armed=${armed.ok} fetch=${state?.fetchEnabled} patterns=${JSON.stringify(state?.patterns || [])}`,
         status: ok ? 'PASS' : 'FAIL',
         note: 'The default ChatGPT patterns are path-scoped; requiring a literal page-URL match would make them unusable on chatgpt.com.',
@@ -1403,55 +1555,693 @@ async function main() {
       await setNetworkPatterns(['*://127.0.0.1:8787/*']);
     }
 
-    // --- G5 debugger detach is reported as inactive, not Armed
+    // --- G5 debugger detach is shown as inactive, not Active; infobar cancel is respected
     {
       const page = await freshPage();
-      const armed = await armGuard();
-      const tabId = armed.armed[0];
+      const armed = await armGuard(page);
+      const tabId = await pageTabId(page);
       const hasDetachListener = await worker.evaluate(() => chrome.debugger.onDetach.hasListeners());
-      const popup = await openPopupTab();
-      await sleep(500);
-      const before = await popup.evaluate(() => ({
+      const popupInfo = await openPopupForTab(tabId);
+      const before = await popupInfo.page.evaluate(() => ({
         text: document.getElementById('guard-text').textContent,
-        detail: document.getElementById('guard-detail').textContent
+        detail: document.getElementById('guard-detail').textContent,
+        dot: document.getElementById('guard-dot').className
       }));
 
-      // Chrome does not dispatch onDetach for the extension's own detach() call
-      // in this Playwright-managed browser. Invoke the same handler the event is
-      // wired to; tab-close detach was observed to fire onDetach normally.
-      await worker.evaluate((id) => handleGuardDetach({ tabId: id }, 'simulated_detach'), tabId);
+      // Chrome does not expose its infobar to automation. Detach the real
+      // debugger session first, then invoke the exact onDetach handler with
+      // Chrome's real user-cancel reason.
+      await worker.evaluate(async (id) => {
+        await chrome.debugger.detach({ tabId: id }).catch(() => {});
+        handleGuardDetach({ tabId: id }, 'canceled_by_user');
+      }, tabId);
       const state = await guardState(tabId);
+      const suppressedPersisted = await worker.evaluate(async (id) => {
+        const data = await chrome.storage.session.get('guardSuppressedTabs');
+        return Array.isArray(data.guardSuppressedTabs) && data.guardSuppressedTabs.includes(id);
+      }, tabId);
+      await sleep(1300);
+      const stillDetached = await guardState(tabId);
+      const attachedDuringSuppression = await canDebugTab(tabId);
+
+      await popupInfo.page.reload();
+      await popupInfo.page.waitForSelector('#guard-text');
+      await sleep(500);
+      const after = await popupInfo.page.evaluate(() => ({
+        text: document.getElementById('guard-text').textContent,
+        detail: document.getElementById('guard-detail').textContent,
+        dot: document.getElementById('guard-dot').className,
+        hasArmButton: !!document.getElementById('guard-toggle')
+      }));
+
+      // Reloading the tab clears suppression and automatic protection resumes.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(
+        () => !!document.getElementById('promptveil-root')?.getAttribute('data-pv-tab')
+      );
+      const recovered = await armGuard(page);
+      const recoveredState = recovered.ok ? await guardState(tabId) : null;
+      await reset();
+      await secretFetch(page, 'after-cancel-reload');
+      await sleep(900);
+      const leaked = markersInServerLog();
+      const netEvent = await waitForEvent(
+        (e) => e.layer === 'network' && e.outcome === 'blocked' && e.kind === 'request',
+        2500
+      );
+
+      const ok =
+        hasDetachListener &&
+        armed.ok &&
+        popupInfo.errors.length === 0 &&
+        /^Active —/.test(before.text.trim()) &&
+        before.dot.split(/\s+/).includes('armed') &&
+        !!state &&
+        state.attached === false &&
+        state.fetchEnabled === false &&
+        state.detachedReason === 'canceled_by_user' &&
+        state.error == null &&
+        suppressedPersisted &&
+        !!stillDetached &&
+        stillDetached.attached === false &&
+        !attachedDuringSuppression &&
+        /^Inactive — guard detached \(canceled_by_user\)/.test(after.text.trim()) &&
+        !after.dot.split(/\s+/).includes('armed') &&
+        after.hasArmButton === false &&
+        recovered.ok &&
+        !!recoveredState &&
+        recoveredState.attached === true &&
+        recoveredState.error == null &&
+        leaked.length === 0 &&
+        !!netEvent;
+      record({
+        id: 'G5',
+        layer: 'ui',
+        name: 'Infobar-cancel detach is shown as inactive (not Active) and resumes after reload',
+        expected: 'no reattach loop after cancel, suppression stored, popup shows Inactive with no Arm button, reload clears suppression and protection blocks again',
+        observed: `before="${before.text}" after="${after.text}" suppressedPersisted=${suppressedPersisted} stillDetachedAfterWait=${stillDetached?.attached === false} debuggerAttachedWhileSuppressed=${attachedDuringSuppression} recovered=${recovered.ok} leaked=${leaked.length}`,
+        status: ok ? 'PASS' : 'FAIL',
+        note: 'Chrome exposes no automation surface for the infobar Cancel button, so the registered onDetach handler was invoked directly with the real canceled_by_user reason.',
+        evidence: { before, after, state, suppressedPersisted, stillDetached, attachedDuringSuppression, recovered, leaked }
+      });
+      await popupInfo.page.close();
+      await page.close();
+    }
+
+    // --- G8 DevTools-replacement detach recovers automatically
+    {
+      const page = await freshPage();
+      await armGuard(page);
+      const tabId = await pageTabId(page);
+      // Chrome does not dispatch onDetach for the extension's own detach() call
+      // in this Playwright-managed browser, so drive the wired handler directly.
+      await worker.evaluate(
+        (id) => handleGuardDetach({ tabId: id }, 'replaced_with_devtools'),
+        tabId
+      );
+      const detached = await guardState(tabId);
+      const recoveredState = await waitForGuardState(
+        tabId,
+        (s) => s.attached && s.fetchEnabled && !s.error,
+        6000
+      );
+      const extensionAttached = await canDebugTab(tabId);
+      const ok =
+        !!detached &&
+        detached.attached === false &&
+        detached.fetchEnabled === false &&
+        detached.detachedReason === 'replaced_with_devtools' &&
+        detached.error == null &&
+        !!recoveredState &&
+        recoveredState.detachedReason == null &&
+        extensionAttached;
+      record({
+        id: 'G8',
+        layer: 'network',
+        name: 'DevTools-replacement detach recovers automatically',
+        expected: 'state shows detached without error, then automatic retry reattaches with Fetch enabled',
+        observed: `detachedAttached=${detached?.attached} reason=${detached?.detachedReason} recovered=${!!recoveredState} debuggerAttached=${extensionAttached}`,
+        status: ok ? 'PASS' : 'FAIL',
+        note: 'The onDetach handler was invoked directly with Chrome\'s replaced_with_devtools reason; real DevTools is not automatable in this headless suite.',
+        evidence: { detached, recoveredState, extensionAttached }
+      });
+      await page.close();
+    }
+
+    // --- A4 attach failure is never shown active; retry recovers when the conflict clears
+    {
+      const page = await freshPage();
+      await armGuard(page);
+      const tabId = await pageTabId(page);
+      await worker.evaluate(async (id) => {
+        self.__pvOrigAttach = chrome.debugger.attach;
+        chrome.debugger.attach = function () {
+          return Promise.reject(
+            new Error('Another debugger is already attached to the tab with id: ' + id)
+          );
+        };
+        await disableGuard(id);
+        await syncTab(id, { force: true });
+      }, tabId);
+      const failed = await waitForGuardState(
+        tabId,
+        (s) => !s.attached && /Another debugger/.test(s.error || ''),
+        4000
+      );
+      const attachedWhileFailed = await canDebugTab(tabId);
+      const popupInfo = await openPopupForTab(tabId);
+      const ui = await popupInfo.page.evaluate(() => ({
+        text: document.getElementById('guard-text').textContent,
+        detail: document.getElementById('guard-detail').textContent,
+        dot: document.getElementById('guard-dot').className,
+        hasArmButton: !!document.getElementById('guard-toggle')
+      }));
+      await popupInfo.page.close();
+      await worker.evaluate(() => {
+        if (self.__pvOrigAttach) chrome.debugger.attach = self.__pvOrigAttach;
+        delete self.__pvOrigAttach;
+      });
+      const recoveredState = await waitForGuardState(
+        tabId,
+        (s) => s.attached && s.fetchEnabled && !s.error,
+        8000
+      );
+      const extensionAttached = await canDebugTab(tabId);
+      const ok =
+        !!failed &&
+        failed.attached === false &&
+        failed.fetchEnabled === false &&
+        !attachedWhileFailed &&
+        popupInfo.errors.length === 0 &&
+        /^Failed:/.test(ui.text.trim()) &&
+        /Another debugger is attached/.test(ui.text) &&
+        !ui.dot.split(/\s+/).includes('armed') &&
+        ui.hasArmButton === false &&
+        !!recoveredState &&
+        recoveredState.error == null &&
+        extensionAttached;
+      record({
+        id: 'A4',
+        layer: 'network',
+        name: 'Attach failure is never shown as Active and automatic retry recovers',
+        expected: 'friendly error, no debugger session, popup Failed state without armed dot, then retry succeeds once conflict clears',
+        observed: `stateError="${failed?.error || ''}" attached=${failed?.attached} debuggerAttachedWhileFailed=${attachedWhileFailed} ui="${ui.text}" recovered=${!!recoveredState} debuggerAttachedAfter=${extensionAttached}`,
+        status: ok ? 'PASS' : 'FAIL',
+        note: 'chrome.debugger.attach was stubbed to reject with Chrome\'s another-debugger error; Chromium 153 allowed a second extension debugger session concurrently in this harness, so a real second-extension conflict could not be produced.',
+        evidence: { failed, attachedWhileFailed, ui, recoveredState, extensionAttached }
+      });
+      await page.close();
+    }
+
+    // --- A1 automatic protection on new tabs, multiple tabs, and after closing one
+    {
+      const p1 = await freshPage();
+      const p2 = await freshPage();
+      const tab1 = await pageTabId(p1);
+      const tab2 = await pageTabId(p2);
+      const s1 = await waitForGuardState(tab1, (s) => s.attached && s.fetchEnabled, 8000);
+      const s2 = await waitForGuardState(tab2, (s) => s.attached && s.fetchEnabled, 8000);
+      await reset();
+      await secretFetch(p1, 'multi-tab-1');
+      await sleep(900);
+      await secretFetch(p2, 'multi-tab-2');
+      await sleep(900);
+      const leakedMulti = markersInServerLog();
+      const blockedMulti = (await events()).filter(
+        (e) => e.layer === 'network' && e.outcome === 'blocked'
+      ).length;
+      const after1 = await guardState(tab1);
+      const after2 = await guardState(tab2);
+      await p1.close();
+      const cleaned1 = await waitForNoGuard(tab1, 5000);
+      await sleep(350);
+      const survivor = await guardState(tab2);
+      await reset();
+      await secretFetch(p2, 'multi-tab-3');
+      await sleep(1000);
+      const leakedAfterClose = markersInServerLog();
+      const blockedAfterClose = (await events()).filter(
+        (e) => e.layer === 'network' && e.outcome === 'blocked'
+      ).length;
+      const survivorAfter = await guardState(tab2);
+      await p2.close();
+      await waitForNoGuard(tab2, 4000);
+      const ok =
+        !!s1 &&
+        !!s2 &&
+        s1.automatic === true &&
+        s2.automatic === true &&
+        leakedMulti.length === 0 &&
+        blockedMulti >= 2 &&
+        after1?.blockedCount >= 1 &&
+        after2?.blockedCount >= 1 &&
+        cleaned1 &&
+        survivor?.attached === true &&
+        leakedAfterClose.length === 0 &&
+        blockedAfterClose >= 1 &&
+        survivorAfter?.blockedCount > survivor?.blockedCount;
+      record({
+        id: 'A1',
+        layer: 'lifecycle',
+        name: 'Automatic protection attaches on multiple new tabs and survives closing one',
+        expected: 'both tabs auto-attach without manual arming and block secrets; closing one cleans its guard without disturbing the other',
+        observed: `tab1=${!!s1} tab2=${!!s2} blockedEvents=${blockedMulti} leaked=${leakedMulti.length} tab1GuardCleaned=${cleaned1} survivorAttached=${survivor?.attached} afterCloseBlocked=${blockedAfterClose} survivorStillAttached=${survivorAfter?.attached}`,
+        status: ok ? 'PASS' : 'FAIL',
+        evidence: { s1, s2, leakedMulti, blockedMulti, cleaned1, survivor, leakedAfterClose, blockedAfterClose, survivorAfter }
+      });
+    }
+
+    // --- A2 navigation lifecycle: SPA, full nav, unsupported origin, return
+    {
+      const page = await freshPage();
+      const tabId = await pageTabId(page);
+      await armGuard(page);
+      await page.click('#spa-nav');
+      await sleep(300);
+      const spaState = await guardState(tabId);
+      await reset();
+      await secretFetch(page, 'after-spa');
+      await sleep(900);
+      const leakedSpa = markersInServerLog();
+      const spaBlocked = await waitForEvent(
+        (e) => e.layer === 'network' && e.outcome === 'blocked',
+        2500
+      );
+
+      await page.goto(`${BASE}/?nav=2`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(
+        () => !!document.getElementById('promptveil-root')?.getAttribute('data-pv-tab')
+      );
+      const navGuard = await armGuard(page);
+      const navState = navGuard.ok ? await guardState(tabId) : null;
+      await reset();
+      await secretFetch(page, 'after-nav');
+      await sleep(900);
+      const leakedNav = markersInServerLog();
+      const navBlocked = await waitForEvent(
+        (e) => e.layer === 'network' && e.outcome === 'blocked',
+        2500
+      );
+
+      await page.goto('about:blank', { waitUntil: 'domcontentloaded' });
+      const detachedUnsupported = await waitForNoGuard(tabId, 6000);
+      await sleep(350);
+      const debuggerAttachedOnUnsupported = await canDebugTab(tabId);
+
+      await page.goto(`${BASE}/?nav=3`, { waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(
+        () => !!document.getElementById('promptveil-root')?.getAttribute('data-pv-tab')
+      );
+      const returnedGuard = await armGuard(page);
+      const returnedState = returnedGuard.ok ? await guardState(tabId) : null;
+      const returnedTabId = await pageTabId(page);
+      await reset();
+      await secretFetch(page, 'after-return');
+      await sleep(900);
+      const leakedReturn = markersInServerLog();
+      const returnBlocked = await waitForEvent(
+        (e) => e.layer === 'network' && e.outcome === 'blocked',
+        2500
+      );
+      const ok =
+        spaState?.attached === true &&
+        leakedSpa.length === 0 &&
+        !!spaBlocked &&
+        navGuard.ok &&
+        navState?.attached === true &&
+        leakedNav.length === 0 &&
+        !!navBlocked &&
+        detachedUnsupported &&
+        !debuggerAttachedOnUnsupported &&
+        returnedGuard.ok &&
+        returnedState?.attached === true &&
+        returnedTabId === tabId &&
+        leakedReturn.length === 0 &&
+        !!returnBlocked;
+      record({
+        id: 'A2',
+        layer: 'lifecycle',
+        name: 'Guard follows SPA and full navigation, detaches on unsupported URL, reattaches on return',
+        expected: 'stays attached through SPA/full nav, detaches on about:blank, auto-reattaches when returning to a supported tab',
+        observed: `spaAttached=${spaState?.attached} spaLeaked=${leakedSpa.length} navAttached=${navState?.attached} navLeaked=${leakedNav.length} unsupportedDetached=${detachedUnsupported} debuggerOnUnsupported=${debuggerAttachedOnUnsupported} returned=${returnedGuard.ok} returnLeaked=${leakedReturn.length}`,
+        status: ok ? 'PASS' : 'FAIL',
+        evidence: { spaState, leakedSpa, navState, leakedNav, detachedUnsupported, debuggerAttachedOnUnsupported, returnedGuard, returnedState, returnedTabId, tabId, leakedReturn }
+      });
+      await page.close();
+    }
+
+    // --- A3 Master switch OFF pauses every guard and blocks auto-attach; ON reattaches all
+    {
+      const p1 = await freshPage();
+      const p2 = await freshPage();
+      const tab1 = await pageTabId(p1);
+      const tab2 = await pageTabId(p2);
+      await armGuard(p1);
+      await armGuard(p2);
+      const popupInfo = await openPopupForTab(tab1);
+      const popup = popupInfo.page;
+      await sleep(400);
+      const beforeUi = await popup.evaluate(() => ({
+        text: document.getElementById('guard-text').textContent,
+        enabled: document.getElementById('enabled').checked
+      }));
+
+      await popup.click('#enabled');
+      await sleep(500);
+      const configOff = await worker.evaluate(() =>
+        chrome.storage.local.get('config').then((data) => data.config && data.config.enabled === false)
+      );
+      const off1 = await waitForNoGuard(tab1, 6000);
+      const off2 = await waitForNoGuard(tab2, 6000);
+      await sleep(250);
+      const attachedOff1 = await canDebugTab(tab1);
+      const attachedOff2 = await canDebugTab(tab2);
+      const page1Off = await probe(p1);
 
       await popup.reload();
       await popup.waitForSelector('#guard-text');
       await sleep(500);
-      const after = await popup.evaluate(() => ({
+      const pausedUi = await popup.evaluate(() => ({
         text: document.getElementById('guard-text').textContent,
-        detail: document.getElementById('guard-detail').textContent,
-        toggle: document.getElementById('guard-toggle').textContent
+        dot: document.getElementById('guard-dot').className,
+        enabled: document.getElementById('enabled').checked,
+        hasArmButton: !!document.getElementById('guard-toggle')
+      }));
+
+      const p3 = await freshPage();
+      const tab3 = await pageTabId(p3);
+      await sleep(900);
+      const newTabStateOff = await guardState(tab3);
+      const newTabAttachedOff = await canDebugTab(tab3);
+      const page3Off = await probe(p3);
+
+      await popup.click('#enabled');
+      await sleep(450);
+      const configOn = await worker.evaluate(() =>
+        chrome.storage.local.get('config').then((data) => data.config && data.config.enabled === true)
+      );
+      const on1 = await armGuard(p1);
+      const on2 = await armGuard(p2);
+      const on3 = await armGuard(p3);
+      const onStates = await Promise.all([guardState(tab1), guardState(tab2), guardState(tab3)]);
+      await reset();
+      await secretFetch(p3, 'after-resume');
+      await sleep(900);
+      const leakedResume = markersInServerLog();
+      const resumeBlocked = await waitForEvent(
+        (e) => e.layer === 'network' && e.outcome === 'blocked',
+        2500
+      );
+
+      await popup.reload();
+      await popup.waitForSelector('#guard-text');
+      await sleep(500);
+      const resumedUi = await popup.evaluate(() => ({
+        text: document.getElementById('guard-text').textContent,
+        enabled: document.getElementById('enabled').checked
       }));
 
       const ok =
-        hasDetachListener &&
-        before.text.includes('Armed') &&
-        !!state &&
-        state.attached === false &&
-        state.detachedReason === 'simulated_detach' &&
-        /Inactive|detached/.test(after.text) &&
-        after.toggle === 'Arm';
+        popupInfo.errors.length === 0 &&
+        /^Active —/.test(beforeUi.text.trim()) &&
+        beforeUi.enabled === true &&
+        configOff &&
+        off1 &&
+        off2 &&
+        !attachedOff1 &&
+        !attachedOff2 &&
+        page1Off?.enabled === false &&
+        /^Paused — Master switch is off/.test(pausedUi.text.trim()) &&
+        pausedUi.enabled === false &&
+        !pausedUi.dot.split(/\s+/).includes('armed') &&
+        pausedUi.hasArmButton === false &&
+        newTabStateOff == null &&
+        !newTabAttachedOff &&
+        page3Off?.enabled === false &&
+        configOn &&
+        on1.ok &&
+        on2.ok &&
+        on3.ok &&
+        onStates.every((s) => s && s.attached === true && s.fetchEnabled === true) &&
+        leakedResume.length === 0 &&
+        !!resumeBlocked &&
+        /^Active —/.test(resumedUi.text.trim()) &&
+        resumedUi.enabled === true;
       record({
-        id: 'G5',
+        id: 'A3',
         layer: 'ui',
-        name: 'Debugger detachment is shown as inactive, not Armed',
-        expected: 'status changes from Armed to Inactive after detach',
-        observed: `before="${before.text}" after="${after.text}" reason=${state?.detachedReason || 'none'}`,
+        name: 'Master switch OFF immediately pauses every guard and ON resumes automatic protection',
+        expected: 'OFF detaches all tabs and prevents auto-attach on new tabs; popup shows Paused; ON reattaches all tabs and blocks again',
+        observed: `before="${beforeUi.text}" paused="${pausedUi.text}" offDetached=${off1 && off2} debuggerAfterOff=${attachedOff1 || attachedOff2} newTabGuard=${newTabStateOff ? 'present' : 'none'} resumed="${resumedUi.text}" attachedCount=${onStates.filter((s) => s?.attached).length}/3 leaked=${leakedResume.length}`,
         status: ok ? 'PASS' : 'FAIL',
-        note: 'The onDetach listener is registered. Chrome did not dispatch onDetach for chrome.debugger.detach() called by the extension itself in this Playwright-managed browser, so the handler was invoked directly; tab-close detach did fire onDetach during probing.',
-        evidence: { before, after, state, hasDetachListener }
+        evidence: { beforeUi, configOff, off1, off2, attachedOff1, attachedOff2, page1Off, pausedUi, newTabStateOff, newTabAttachedOff, page3Off, configOn, onStates, leakedResume, resumedUi }
       });
       await popup.close();
+      await p1.close();
+      await p2.close();
+      await p3.close();
+      await waitForNoGuard(tab1, 3000);
+      await waitForNoGuard(tab2, 3000);
+      await waitForNoGuard(tab3, 3000);
+    }
+
+    // --- C1 capsule drag/reposition, persistence, live count preserved, no accidental click
+    {
+      const page = await freshPage();
+      await armGuard(page);
+      const popupBefore = (await popupContexts()).length;
+      await reset();
+      await secretFetch(page, 'capsule-block');
+      await waitForEvent((e) => e.layer === 'network' && e.outcome === 'blocked', 3000);
+      const probedBlocked = await waitForProbe(
+        page,
+        (p) => p.blocked >= 1 && /blocked/.test(p.badgeLabel || ''),
+        4000
+      );
+      const before = await waitForCapsule(
+        page,
+        (c) => c.width > 0 && c.height > 0 && /blocked/.test(c.label || ''),
+        4000
+      );
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      const dx = -320;
+      const dy = -180;
+      const startX = before.left + before.width / 2;
+      const startY = before.top + before.height / 2;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX + dx, startY + dy, { steps: 12 });
+      await page.mouse.up();
+      await sleep(600);
+      const after = await capsuleProbe(page);
+      const probeAfter = await probe(page);
+      const popupAfter = (await popupContexts()).length;
+      const stored = await worker.evaluate(() =>
+        chrome.storage.local.get('pv-capsule-position').then((data) => data['pv-capsule-position'] || null)
+      );
+      const movedDx = after.left - before.left;
+      const movedDy = after.top - before.top;
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.waitForFunction(
+        () => !!document.getElementById('promptveil-root')?.getAttribute('data-pv-tab')
+      );
+      const restored = await waitForCapsule(
+        page,
+        (c) => Math.abs(c.left - stored.left) <= 1.5 && Math.abs(c.top - stored.top) <= 1.5,
+        6000
+      );
+      const inViewport =
+        after.left >= 0 &&
+        after.top >= 0 &&
+        after.left + after.width <= viewport.width + 1 &&
+        after.top + after.height <= viewport.height + 1;
+      const ok =
+        !!probedBlocked &&
+        !!before &&
+        before.state === 'blocked' &&
+        before.label === 'PromptVeil active · 1 blocked' &&
+        !!after &&
+        Math.abs(movedDx - dx) <= 6 &&
+        Math.abs(movedDy - dy) <= 6 &&
+        inViewport &&
+        probeAfter?.blocked === 1 &&
+        /blocked/.test(probeAfter?.badgeLabel || '') &&
+        after.state === 'blocked' &&
+        after.label === before.label &&
+        popupAfter === popupBefore &&
+        !!stored &&
+        Math.abs(stored.left - Math.round(after.left)) <= 1 &&
+        Math.abs(stored.top - Math.round(after.top)) <= 1 &&
+        !!restored &&
+        Math.abs(restored.left - stored.left) <= 1.5 &&
+        Math.abs(restored.top - stored.top) <= 1.5;
+      record({
+        id: 'C1',
+        layer: 'ui',
+        name: 'Capsule drags to a new position, persists it, keeps live count, and does not open the popup',
+        expected: 'capsule moves by the drag delta within the viewport, saves position, preserves blocked label/state, reload restores position, drag does not open popup',
+        observed: `moved=(${movedDx.toFixed(1)},${movedDy.toFixed(1)}) target=(${dx},${dy}) inViewport=${inViewport} label="${after?.label}" state=${after?.state} blocked=${probeAfter?.blocked} popupContexts=${popupBefore}->${popupAfter} stored=(${stored?.left},${stored?.top}) restored=${restored ? `${restored.left.toFixed(1)},${restored.top.toFixed(1)}` : 'none'}`,
+        status: ok ? 'PASS' : 'FAIL',
+        evidence: { before, after, stored, restored, viewport, movedDx, movedDy, probeAfter, popupBefore, popupAfter }
+      });
       await page.close();
     }
+
+    // --- C3 fallback popup window when native openPopup is unavailable (Chrome < 127)
+    {
+      const page = await freshPage();
+      await armGuard(page);
+      const tabId = await pageTabId(page);
+      const cap = await waitForCapsule(page, (c) => c.width > 0 && c.height > 0, 5000);
+      let popupPage = null;
+      let popupUi = null;
+      let popupErrors = [];
+      let stubType = 'not-stubbed';
+      try {
+        await worker.evaluate(() => {
+          self.__pvOrigOpenPopup = chrome.action.openPopup;
+          Object.defineProperty(chrome.action, 'openPopup', {
+            value: undefined,
+            configurable: true,
+            writable: true
+          });
+        });
+        stubType = await worker.evaluate(() => typeof chrome.action.openPopup);
+        const pagePromise = context.waitForEvent('page', { timeout: 5000 });
+        await page.mouse.click(cap.left + cap.width / 2, cap.top + cap.height / 2);
+        popupPage = await pagePromise;
+        popupPage.on('pageerror', (error) => popupErrors.push(String(error)));
+        await popupPage.waitForLoadState('domcontentloaded');
+        await popupPage.waitForSelector('#guard-text', { timeout: 8000 });
+        await sleep(600);
+        popupUi = await popupPage.evaluate(async () => ({
+          href: location.href,
+          text: document.getElementById('guard-text').textContent,
+          hasArmButton: !!document.getElementById('guard-toggle'),
+          windowType: await chrome.windows.getCurrent().then((w) => w.type).catch(() => null)
+        }));
+      } finally {
+        if (popupPage) await popupPage.close().catch(() => {});
+        await worker.evaluate(() => {
+          if (self.__pvOrigOpenPopup) {
+            Object.defineProperty(chrome.action, 'openPopup', {
+              value: self.__pvOrigOpenPopup,
+              configurable: true,
+              writable: true
+            });
+          }
+          delete self.__pvOrigOpenPopup;
+        });
+      }
+      await sleep(250);
+      const ok =
+        stubType === 'undefined' &&
+        !!popupUi &&
+        popupUi.href.includes(`/src/popup.html?tabId=${tabId}`) &&
+        popupUi.windowType === 'popup' &&
+        /^Active —/.test(popupUi.text.trim()) &&
+        popupUi.hasArmButton === false &&
+        popupErrors.length === 0;
+      record({
+        id: 'C3',
+        layer: 'ui',
+        name: 'Fallback opens the real popup page in a popup window targeting the clicked tab',
+        expected: 'when chrome.action.openPopup is unavailable, clicking the capsule opens popup.html?tabId=<tab> in a popup window with no Arm button',
+        observed: `openPopupType=${stubType} href=${popupUi?.href || 'none'} windowType=${popupUi?.windowType} guard="${popupUi?.text || ''}" errors=${popupErrors.length}`,
+        status: ok ? 'PASS' : 'FAIL',
+        note: 'chrome.action.openPopup was temporarily undefined in the service worker to exercise the fallback path used on Chrome versions before 127.',
+        evidence: { tabId, cap, popupUi, popupErrors, stubType }
+      });
+      await page.close();
+    }
+
+    // --- C2 capsule click opens the real PromptVeil popup (native chrome.action.openPopup)
+    {
+      const page = await freshPage();
+      await armGuard(page);
+      const cap = await waitForCapsule(page, (c) => c.width > 0 && c.height > 0, 5000);
+      const before = (await popupContexts()).length;
+      await page.mouse.click(cap.left + cap.width / 2, cap.top + cap.height / 2);
+      let contexts = [];
+      const start = Date.now();
+      while (Date.now() - start < 5000) {
+        contexts = await popupContexts();
+        if (contexts.some((c) => /\/src\/popup\.html$/.test(c.url))) break;
+        await sleep(150);
+      }
+      const popupCtx = contexts.find((c) => /\/src\/popup\.html$/.test(c.url));
+      const popupTabs = await worker.evaluate(async () => {
+        const tabs = await chrome.tabs.query({});
+        return tabs.filter((t) => (t.url || '').includes('/src/popup.html')).length;
+      });
+      const ok = !!popupCtx && popupCtx.type === 'POPUP' && contexts.length > before && popupTabs === 0;
+      record({
+        id: 'C2',
+        layer: 'ui',
+        name: 'Capsule click opens the real extension popup via native chrome.action.openPopup',
+        expected: 'a POPUP extension context for src/popup.html appears (not a tab), proving the actual action popup opened',
+        observed: `popupContext=${popupCtx ? popupCtx.type + ':' + popupCtx.url : 'none'} count=${before}->${contexts.length} popupTabs=${popupTabs}`,
+        status: ok ? 'PASS' : 'FAIL',
+        evidence: { cap, before, contexts, popupCtx, popupTabs }
+      });
+      await page.close();
+    }
+  }
+
+  // --- R1 browser restart keeps config and automatically resumes protection
+  {
+    await setEnabled(true);
+    await setNetworkPatterns(['*://127.0.0.1:8787/*']);
+    await sleep(250);
+    await context.close().catch(() => {});
+    await launchBrowser();
+    const storedConfig = await worker.evaluate(() =>
+      chrome.storage.local.get('config').then((data) => data.config || null)
+    );
+    const page = await freshPage();
+    const tabId = await pageTabId(page);
+    const guard = await armGuard(page, { timeout: 10000 });
+    const state = guard.ok ? await guardState(tabId) : null;
+    const extensionAttached = await canDebugTab(tabId);
+    await reset();
+    await secretFetch(page, 'after-restart');
+    await sleep(900);
+    const leaked = markersInServerLog();
+    const blockedEvent = await waitForEvent(
+      (e) => e.layer === 'network' && e.outcome === 'blocked',
+      2500
+    );
+    const popupInfo = await openPopupForTab(tabId);
+    const ui = await popupInfo.page.evaluate(() => ({
+      text: document.getElementById('guard-text').textContent,
+      enabled: document.getElementById('enabled').checked
+    }));
+    await popupInfo.page.close();
+    const ok =
+      storedConfig?.enabled === true &&
+      Array.isArray(storedConfig.networkPatterns) &&
+      storedConfig.networkPatterns.includes('*://127.0.0.1:8787/*') &&
+      guard.ok &&
+      state?.attached === true &&
+      state.fetchEnabled === true &&
+      state.automatic === true &&
+      extensionAttached &&
+      leaked.length === 0 &&
+      !!blockedEvent &&
+      popupInfo.errors.length === 0 &&
+      /^Active —/.test(ui.text.trim()) &&
+      ui.enabled === true;
+    record({
+      id: 'R1',
+      layer: 'lifecycle',
+      name: 'Chrome restart preserves Master switch and automatically resumes protection',
+      expected: 'restarted browser loads persisted config, new supported tab auto-attaches without manual action, blocks a secret request; popup shows Active',
+      observed: `storedEnabled=${storedConfig?.enabled} storedPatterns=${JSON.stringify(storedConfig?.networkPatterns || [])} attached=${state?.attached} automatic=${state?.automatic} debuggerAttached=${extensionAttached} leaked=${leaked.length} blockedEvent=${!!blockedEvent} ui="${ui.text}"`,
+      status: ok ? 'PASS' : 'FAIL',
+      evidence: { storedConfig, guard, state, extensionAttached, leaked, blockedEvent, ui, uiErrors: popupInfo.errors }
+    });
+    await page.close();
   }
 }
 
@@ -1540,7 +2330,7 @@ try {
   });
 } finally {
   await disarmAll().catch(() => {});
-  await context.close().catch(() => {});
+  if (context) await context.close().catch(() => {});
   server.close();
   await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
 }

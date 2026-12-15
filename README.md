@@ -97,7 +97,7 @@ Canonical sums: [`releases/SHA256SUMS.txt`](releases/SHA256SUMS.txt).
 
 | Package | Version | SHA-256 |
 | --- | --- | --- |
-| `promptveil-browser-guard-1.0.0.zip` | 1.0.0 (MV3) | `2e9a5aeef422bc2eeff1f4f74ceba9095b24f6530f11fdc8802d2d5401f213cf` |
+| `promptveil-browser-guard-1.0.0.zip` | 1.0.0 (MV3) | `10d8e75891b2b32e1fa50c8f9ec788a092179eb80ccea151049752ac777c9713` |
 | `promptveil-agent-guard-1.0.0.zip` | 1.0.0 | `cf95b2d1248191d2ad4310d2a7f7997a160196926565e2a829410299fd6130ba` |
 
 ## 🛠️ Installation
@@ -112,7 +112,9 @@ or with the commands below.
 3. **Extract** — keep the inner `promptveil-browser-guard/` folder.
 4. Open `chrome://extensions` → **Developer mode** → **Load unpacked** → select that folder.
 5. **Pin** PromptVeil and open chatgpt.com: status shows *Protecting* with live
-   Allow / Redact / Block counters; the network guard is armed per tab from the popup.
+   Allow / Redact / Block counters; the network guard activates automatically
+   while the Master switch is on (no manual arm step). Drag the bottom capsule
+   to reposition it; click it to open the extension popup.
 
 > Chrome Web Store: not published yet. No store listing link exists until an official listing goes live.
 
@@ -123,7 +125,7 @@ or with the commands below.
 $dest = "$env:USERPROFILE\Downloads\promptveil-browser-guard.zip"
 Invoke-WebRequest -Uri "https://promptveil-site.vercel.app/downloads/promptveil-browser-guard-1.0.0.zip" -OutFile $dest
 
-# 2. Verify — compare with 2e9a5aeef422bc2eeff1f4f74ceba9095b24f6530f11fdc8802d2d5401f213cf
+# 2. Verify — compare with 10d8e75891b2b32e1fa50c8f9ec788a092179eb80ccea151049752ac777c9713
 (Get-FileHash $dest -Algorithm SHA256).Hash
 
 # 3. Extract
@@ -139,8 +141,13 @@ covers download, verification and extraction. Minimum **Chrome 116** (MV3);
 Chrome, Edge, Brave and Arc supported; **Firefox and Safari are not**. DOM
 interception can be detected by pages (`isTrusted` on synthetic replays) and
 the `change` path is racy by construction; the network guard is tab-scoped,
-shows a debugger infobar, and conflicts with DevTools on the same tab. Scans
-are local regex only (13 built-in rules); nothing is uploaded.
+activates automatically while the Master switch is on (OFF pauses all guards;
+ON resumes), shows a debugger infobar (cancelling suppresses re-attach for that
+tab until navigation/reload or a Master switch cycle), and conflicts with
+DevTools on the same tab (resumes automatically when DevTools closes). The
+bottom capsule is draggable and clicking it opens the real extension popup
+(`chrome.action.openPopup` on Chrome 127+; popup-window fallback on Chrome
+116–126). Scans are local regex only (13 built-in rules); nothing is uploaded.
 
 ### Agent Guard — GUI
 
@@ -221,7 +228,7 @@ For evaluation figures and methodology, visit the [live website](https://promptv
 | --- | --- |
 | Shared core (`core/tests/core.test.mjs`) | 40 passed / 0 failed |
 | Agent Guard mock-host (`agent/tests/agent.test.mjs`) | 29 passed / 0 failed |
-| Browser Guard e2e (DOM + network, headless Chromium) | 43 pass / 0 fail / 1 partial |
+| Browser Guard e2e (DOM + network, headless Chromium) | 52 pass / 0 fail / 1 partial |
 | Website QA (`npm run qa`) | 82/82 |
 | Install-section checks (`npm run qa:install`) | 27/27 |
 
