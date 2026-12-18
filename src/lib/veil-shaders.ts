@@ -230,6 +230,7 @@ export const veilFragmentShader = /* glsl */ `
   uniform float uMoodAmount;
   uniform float uSweep;
   uniform float uSettle;
+  uniform float uTheme;
   uniform vec2 uPointerFast;
   uniform float uPointerStrength;
   uniform vec3 uMood;
@@ -277,27 +278,33 @@ export const veilFragmentShader = /* glsl */ `
 
     vec3 col = uTintDeep;
     float body = 0.5 + 0.3 * facing;
-    col = mix(col, uTintMid, (0.3 + smoothstep(-0.45, 0.55, flow) * 0.34) * body + d1 * 0.2);
-    col = mix(col, uTintEdge, fres * 0.92 + s2 * 0.14);
-    col += env * (0.55 + fres * 0.75);
-    col += uRim * s1 * 0.85;
-    col += uRim * thread * 0.18;
-    col += uTintMid * d2 * 0.12;
+    col = mix(col, uTintMid, (0.34 + smoothstep(-0.45, 0.55, flow) * 0.36) * body + d1 * 0.22);
+    col = mix(col, uTintEdge, fres * 0.95 + s2 * 0.16);
+    col += env * (0.62 + fres * 0.8);
+    col += uRim * s1 * 0.9;
+    col += uRim * thread * 0.24;
+    col += uTintMid * d2 * 0.14;
+
+    /* Fold relief: crests catch the key light, valleys sink into the deep tint,
+       so the sheet's sculpting reads clearly from any section. */
+    float relief = clamp(vFoldDepth * 1.15, -0.75, 0.75);
+    col *= 1.0 + relief * 0.24;
+    col += uTintEdge * max(relief, 0.0) * 0.16;
 
     /* A gleam pools under the cursor: the same point the sheet leans toward,
        lit so the deformation and the light share one place on the surface. */
-    col += uRim * gleam * (0.2 + uPointerStrength * 0.85);
-    col += mix(uTintEdge, uRim, 0.5) * gleam * uPointerStrength * 0.28;
+    col += uRim * gleam * (0.22 + uPointerStrength * 0.88);
+    col += mix(uTintEdge, uRim, 0.5) * gleam * uPointerStrength * 0.3;
 
     /* Silhouette rim: the border of the sheet catches the key light, so the
        membrane has a readable edge rather than dissolving into the page. */
     float border = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
     float rimLine = exp(-border * 26.0);
-    col += mix(uTintEdge, uRim, 0.35) * rimLine * 0.6;
+    col += mix(uTintEdge, uRim, 0.35) * rimLine * 0.72;
 
     /* Thin-film interference: a restrained violet/cyan shift in the edge. */
     float film = fres * (0.5 + 0.5 * sin(vFoldDepth * 9.0 + flow * 2.4));
-    col += mix(vec3(0.22, 0.14, 0.5), vec3(0.1, 0.4, 0.55), film) * film * 0.24;
+    col += mix(vec3(0.22, 0.14, 0.5), vec3(0.1, 0.4, 0.55), film) * film * 0.26;
 
     /* Decision material states. */
     float slit = exp(-pow((vUv.x - 0.5) * 11.0, 2.0)) * uAperture;
@@ -338,9 +345,12 @@ export const veilFragmentShader = /* glsl */ `
 
     float edgeX = smoothstep(0.0, 0.11, vUv.x) * smoothstep(1.0, 0.89, vUv.x);
     float edgeY = smoothstep(0.0, 0.055, vUv.y) * smoothstep(1.0, 0.945, vUv.y);
-    float alpha = uOpacity * (0.2 + facing * 0.1 + fres * 0.62 + d1 * 0.16 + s1 * 0.3 + thread * 0.06);
+    float alpha = uOpacity * (0.3 + facing * 0.16 + fres * 0.8 + d1 * 0.2 + s1 * 0.34 + thread * 0.09);
     alpha *= edgeX * edgeY;
-    alpha += uOpacity * rimLine * 0.22;
+    alpha += uOpacity * rimLine * 0.3;
+    /* On warm paper the tints are deeper inks, so a slightly lighter hand
+       keeps the sheet translucent instead of turning it into a solid fill. */
+    alpha *= mix(1.0, 0.66, uTheme);
 
     /* Architecture gap: the centre of the sheet disappears, and the two cut
        edges keep a lit seam so the separation reads as a tear, not a fade. */
@@ -361,7 +371,7 @@ export const veilFragmentShader = /* glsl */ `
     alpha *= 1.0 + uBand * 0.16;
     alpha += uOpacity * sweepBand * sweepWin * 0.12;
 
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.93));
+    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.94));
 
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -384,6 +394,7 @@ export const coreVertexShader = /* glsl */ `
 
 export const coreFragmentShader = /* glsl */ `
   uniform float uTime;
+  uniform float uTheme;
   uniform vec3 uColor;
   uniform vec3 uEdge;
   uniform float uOpacity;
@@ -401,7 +412,10 @@ export const coreFragmentShader = /* glsl */ `
     vein *= sin(vWorldPos.x * 8.0 - uTime * 0.21 + vWorldPos.z * 4.0) * 0.5 + 0.5;
     float pulse = 0.5 + 0.5 * sin(uTime * 0.7 + vWorldPos.y * 2.0);
 
-    vec3 col = mix(vec3(0.014, 0.018, 0.03), uColor, 0.24 + fres * 0.82);
+    /* Dark: a dark-glass core with a lit rim. Light: a pale paper-glass core
+       whose rim still carries the identity violet and cyan. */
+    vec3 base = mix(vec3(0.014, 0.018, 0.03), vec3(0.84, 0.83, 0.95), uTheme * 0.88);
+    vec3 col = mix(base, uColor, 0.24 + fres * 0.82);
     col += uEdge * pow(fres, 1.45) * 0.62;
     col += uEdge * vein * 0.05;
     col += uColor * pulse * 0.04;

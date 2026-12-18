@@ -70,6 +70,7 @@ export function VeilStage() {
     <div className={className} aria-hidden="true">
       <canvas ref={canvasRef} className="veil-stage__canvas" />
       <div className="veil-fallback">
+        <span className="veil-fallback__mesh" />
         <span className="veil-fallback__ribbon veil-fallback__ribbon--a" />
         <span className="veil-fallback__ribbon veil-fallback__ribbon--b" />
         <span className="veil-fallback__ribbon veil-fallback__ribbon--c" />

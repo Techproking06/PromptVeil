@@ -5,6 +5,7 @@ import {
   veilFragmentShader,
   veilVertexShader,
 } from './veil-shaders'
+import { createWaveMesh } from './wave-mesh'
 
 type Vec3 = readonly [number, number, number]
 
@@ -81,7 +82,7 @@ const PRESETS: Preset[] = [
     fold: 0.78,
     freq: 1.14,
     twist: 0.7,
-    opacity: 0.6,
+    opacity: 0.7,
     core: 0.4,
     corePos: [1.55, 0.34, -0.8],
     branch: 0.06,
@@ -97,7 +98,7 @@ const PRESETS: Preset[] = [
     fold: 0.4,
     freq: 1.35,
     twist: 0.36,
-    opacity: 0.74,
+    opacity: 0.86,
     gather: 0.34,
     core: 0.72,
     corePos: [1.62, 0.1, -0.45],
@@ -116,7 +117,7 @@ const PRESETS: Preset[] = [
     fold: 0.42,
     freq: 0.9,
     twist: 0.3,
-    opacity: 0.5,
+    opacity: 0.66,
     split: 1,
     core: 0.92,
     corePos: [0, 0.1, -0.5],
@@ -133,7 +134,7 @@ const PRESETS: Preset[] = [
     fold: 0.66,
     freq: 1.2,
     twist: 0.6,
-    opacity: 0.5,
+    opacity: 0.68,
     core: 0.42,
     corePos: [-1.5, 0.38, -0.95],
     branch: 0.1,
@@ -149,7 +150,7 @@ const PRESETS: Preset[] = [
     fold: 0.52,
     freq: 0.95,
     twist: 0.4,
-    opacity: 0.35,
+    opacity: 0.52,
     split: 0.22,
     core: 0.62,
     corePos: [0, -0.1, -0.1],
@@ -166,7 +167,7 @@ const PRESETS: Preset[] = [
     fold: 0.48,
     freq: 1.05,
     twist: 0.44,
-    opacity: 0.3,
+    opacity: 0.48,
     core: 0.34,
     corePos: [2.1, 0.3, -1.1],
     branch: 0.06,
@@ -182,7 +183,7 @@ const PRESETS: Preset[] = [
     fold: 0.6,
     freq: 1.1,
     twist: 0.62,
-    opacity: 0.34,
+    opacity: 0.5,
     core: 0.36,
     corePos: [1.7, 0.1, -0.9],
     branch: 0.08,
@@ -198,7 +199,7 @@ const PRESETS: Preset[] = [
     fold: 0.44,
     freq: 0.9,
     twist: 0.24,
-    opacity: 0.76,
+    opacity: 0.86,
     core: 0.4,
     corePos: [0, 0.16, -1.2],
     branch: 0.18,
@@ -266,6 +267,55 @@ const LAYERS: LayerConfig[] = [
   },
 ]
 
+/* Two tint sets per layer: dark graphite glass and warm-paper glass. The scene
+   lerps between them as the theme switches, so the membrane keeps its contrast
+   on both surfaces instead of fading into the paper. */
+interface TintSet {
+  darkDeep: THREE.Color
+  darkMid: THREE.Color
+  darkEdge: THREE.Color
+  darkRim: THREE.Color
+  lightDeep: THREE.Color
+  lightMid: THREE.Color
+  lightEdge: THREE.Color
+  lightRim: THREE.Color
+}
+
+const TINTS: TintSet[] = [
+  {
+    darkDeep: new THREE.Color('#1b2554'),
+    darkMid: new THREE.Color('#5874f0'),
+    darkEdge: new THREE.Color('#bccdff'),
+    darkRim: new THREE.Color('#93e9f4'),
+    lightDeep: new THREE.Color('#5a50c2'),
+    lightMid: new THREE.Color('#7a68e6'),
+    lightEdge: new THREE.Color('#3d70d4'),
+    lightRim: new THREE.Color('#0c93a8'),
+  },
+  {
+    darkDeep: new THREE.Color('#172046'),
+    darkMid: new THREE.Color('#4e63cf'),
+    darkEdge: new THREE.Color('#97aaf2'),
+    darkRim: new THREE.Color('#b79cff'),
+    lightDeep: new THREE.Color('#4f49ae'),
+    lightMid: new THREE.Color('#6a60d4'),
+    lightEdge: new THREE.Color('#4668c8'),
+    lightRim: new THREE.Color('#0e7f98'),
+  },
+  {
+    darkDeep: new THREE.Color('#121b38'),
+    darkMid: new THREE.Color('#3f5498'),
+    darkEdge: new THREE.Color('#7b90e2'),
+    darkRim: new THREE.Color('#70e0ee'),
+    lightDeep: new THREE.Color('#44508e'),
+    lightMid: new THREE.Color('#5868ba'),
+    lightEdge: new THREE.Color('#6978c8'),
+    lightRim: new THREE.Color('#18808f'),
+  },
+]
+
+const readTheme = () => (document.documentElement.getAttribute('data-theme') === 'light' ? 1 : 0)
+
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const smoothstep = (min: number, max: number, value: number) => {
@@ -317,6 +367,9 @@ export function createVeilScene(
   })
   renderer.setClearColor(0x000000, 0)
   renderer.outputColorSpace = THREE.SRGBColorSpace
+  // The wave mesh renders first into the same transparent canvas; the veil
+  // scene then draws over it without clearing, so there is one context total.
+  renderer.autoClear = false
 
   const scene = new THREE.Scene()
   const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 60)
@@ -370,6 +423,7 @@ export function createVeilScene(
         uPointerStrength: { value: 0 },
         uSettle: { value: 0 },
         uSweep: { value: 0 },
+        uTheme: { value: 0 },
         uOpacity: { value: layer.opacity },
         uScanY: { value: 0.5 },
         uScanStrength: { value: 0 },
@@ -411,6 +465,7 @@ export function createVeilScene(
     fragmentShader: coreFragmentShader,
     uniforms: {
       uTime: { value: 0 },
+      uTheme: { value: 0 },
       uColor: { value: new THREE.Color('#8065e8') },
       uEdge: { value: new THREE.Color('#9aeaf1') },
       uOpacity: { value: 0.9 },
@@ -511,6 +566,48 @@ export function createVeilScene(
   }
   scene.add(branchGroup)
 
+  // ── atmospheric wave mesh + theme bindings ────────────────────────────
+  const waveMesh = createWaveMesh(width, height, isMobile)
+
+  let themeTarget = readTheme()
+  let themeMix = themeTarget
+  let lightModeApplied = themeMix > 0.5
+
+  const glowColorDark = new THREE.Color('#ffffff')
+  const glowColorLight = new THREE.Color('#8f82d8')
+  const ringADark = new THREE.Color('#8065e8')
+  const ringALight = new THREE.Color('#5f47c6')
+  const ringBDark = new THREE.Color('#68dceb')
+  const ringBLight = new THREE.Color('#0d8fa1')
+  const wireDark = new THREE.Color('#a78bfa')
+  const wireLight = new THREE.Color('#5f47c6')
+  const branchDarkA = new THREE.Color('#8065e8')
+  const branchLightA = new THREE.Color('#5f47c6')
+  const branchDarkB = new THREE.Color('#68dceb')
+  const branchLightB = new THREE.Color('#0d8fa1')
+  const coreEdgeDark = new THREE.Color('#9aeaf1')
+  const coreEdgeLight = new THREE.Color('#0e8fa1')
+
+  const applyThemeBlending = (light: boolean) => {
+    lightModeApplied = light
+    const blend = light ? THREE.NormalBlending : THREE.AdditiveBlending
+    wireMaterial.blending = blend
+    ringMaterialA.blending = blend
+    ringMaterialB.blending = blend
+    if (glowMaterial) glowMaterial.blending = blend
+    branchMaterials.forEach((material) => {
+      material.blending = blend
+    })
+  }
+
+  const themeObserver = new MutationObserver(() => {
+    themeTarget = readTheme()
+  })
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme'],
+  })
+
   // ── measurement ───────────────────────────────────────────────────────
   let metrics: SectionMetric[] = []
   let transformElement: HTMLElement | null = null
@@ -579,6 +676,8 @@ export function createVeilScene(
   // sheet drags), and a fast one that leads it — the gleam rides the cursor
   // while the deformation follows a step behind.
   const pointer = { x: 0, y: 0, targetX: 0, targetY: 0, xF: 0, yF: 0, press: 0, targetPress: 0 }
+  let pointerSeen = 0
+  let pointerSeenTarget = 0
   let scrollVelocity = 0
   let lastScrollY = window.scrollY
   let smoothIndex = 0
@@ -596,6 +695,7 @@ export function createVeilScene(
     if (event.pointerType === 'touch') return
     pointer.targetX = (event.clientX / width) * 2 - 1
     pointer.targetY = (event.clientY / height) * 2 - 1
+    pointerSeenTarget = 1
     lastActivity = performance.now()
   }
   const onPointerDown = (event: PointerEvent) => {
@@ -638,6 +738,7 @@ export function createVeilScene(
     // instantly — the visible moments never pay for the idle ones.
     basePixelRatio = Math.min(window.devicePixelRatio, isMobile ? 1.35 : 1.5)
     applyRenderScale()
+    waveMesh.resize(width, height, isMobile)
     scheduleMeasure()
   }
 
@@ -669,6 +770,10 @@ export function createVeilScene(
   const moodAllow = new THREE.Color('#58d6b1')
   const moodRedact = new THREE.Color('#a78bfa')
   const moodBlock = new THREE.Color('#ff718d')
+  const moodLightNeutral = new THREE.Color('#5f47c6')
+  const moodLightAllow = new THREE.Color('#1e8f6c')
+  const moodLightRedact = new THREE.Color('#6d4fd8')
+  const moodLightBlock = new THREE.Color('#c23a57')
   const targetMood = new THREE.Color()
   const currentMood = new THREE.Color('#8065e8')
   const state = {
@@ -800,6 +905,11 @@ export function createVeilScene(
     const fastDamp = 1 - Math.exp(-delta * 7.5)
     const slowDamp = 1 - Math.exp(-delta * 1.9)
 
+    themeMix = lerp(themeMix, themeTarget, 1 - Math.exp(-delta * 4.5))
+    const lightNow = themeMix > 0.5
+    if (lightNow !== lightModeApplied) applyThemeBlending(lightNow)
+    pointerSeen = lerp(pointerSeen, pointerSeenTarget, 1 - Math.exp(-delta * 2.4))
+
     pointer.x = lerp(pointer.x, pointer.targetX, damp)
     pointer.y = lerp(pointer.y, pointer.targetY, damp)
     pointer.xF = lerp(pointer.xF, pointer.targetX, fastDamp)
@@ -874,13 +984,13 @@ export function createVeilScene(
 
     const moodAmount = Math.max(allow, seal, pleat)
     if (moodAmount < 0.02) {
-      targetMood.copy(moodNeutral)
+      targetMood.copy(moodNeutral).lerp(moodLightNeutral, themeMix)
     } else if (allow >= seal && allow >= pleat) {
-      targetMood.copy(moodAllow)
+      targetMood.copy(moodAllow).lerp(moodLightAllow, themeMix)
     } else if (seal >= pleat) {
-      targetMood.copy(moodRedact)
+      targetMood.copy(moodRedact).lerp(moodLightRedact, themeMix)
     } else {
-      targetMood.copy(moodBlock)
+      targetMood.copy(moodBlock).lerp(moodLightBlock, themeMix)
     }
     currentMood.lerp(targetMood, damp)
 
@@ -890,9 +1000,14 @@ export function createVeilScene(
     const pointerFastUvY = 1 - (pointer.yF * 0.5 + 0.5)
 
     // membranes
-    membranes.forEach(({ mesh, layer, material, baseOffset, targetPosition, targetRotation, targetScale }) => {
+    membranes.forEach(({ mesh, layer, material, baseOffset, targetPosition, targetRotation, targetScale }, layerIndex) => {
       const uniforms = material.uniforms
+      const tint = TINTS[layerIndex]
       uniforms.uTime.value = time
+      uniforms.uTintDeep.value.copy(tint.darkDeep).lerp(tint.lightDeep, themeMix)
+      uniforms.uTintMid.value.copy(tint.darkMid).lerp(tint.lightMid, themeMix)
+      uniforms.uTintEdge.value.copy(tint.darkEdge).lerp(tint.lightEdge, themeMix)
+      uniforms.uRim.value.copy(tint.darkRim).lerp(tint.lightRim, themeMix)
       uniforms.uWidth.value = state.width * layer.width * widthScale * (isMobile ? 0.92 : 1)
       uniforms.uHeight.value = state.height * layer.height * (isMobile ? 0.88 : 1)
       uniforms.uFold.value = state.fold * layer.fold * (1 + Math.abs(scrollVelocity) * 0.4)
@@ -915,6 +1030,7 @@ export function createVeilScene(
       uniforms.uPointerStrength.value = pointer.press
       uniforms.uSettle.value = settle
       uniforms.uSweep.value = sweep
+      uniforms.uTheme.value = themeMix
       uniforms.uOpacity.value =
         layer.opacity *
         state.opacity *
@@ -963,16 +1079,28 @@ export function createVeilScene(
     ringA.rotation.z += delta * 0.055
     ringB.rotation.z -= delta * 0.038
     coreMaterial.uniforms.uTime.value = time
-    coreMaterial.uniforms.uOpacity.value = 0.5 + state.core * 0.32
+    coreMaterial.uniforms.uTheme.value = themeMix
+    coreMaterial.uniforms.uOpacity.value = 0.54 + state.core * 0.34
     coreMaterial.uniforms.uColor.value.copy(currentMood)
-    wireMaterial.opacity = 0.1 + state.core * 0.15
-    ringMaterialA.opacity = (0.12 + state.core * 0.2) * (0.4 + intro * 0.6)
-    ringMaterialB.opacity = (0.08 + state.core * 0.15) * (0.4 + intro * 0.6)
-    if (glowMaterial) glowMaterial.opacity = 0.12 + state.core * 0.16 * state.opacity
+    coreMaterial.uniforms.uEdge.value.copy(coreEdgeDark).lerp(coreEdgeLight, themeMix)
+    wireMaterial.color.copy(wireDark).lerp(wireLight, themeMix)
+    wireMaterial.opacity = (0.15 + state.core * 0.19) * (0.45 + intro * 0.55) * (1 + themeMix * 0.35)
+    ringMaterialA.color.copy(ringADark).lerp(ringALight, themeMix)
+    ringMaterialB.color.copy(ringBDark).lerp(ringBLight, themeMix)
+    ringMaterialA.opacity = (0.14 + state.core * 0.22) * (0.4 + intro * 0.6) * (1 + themeMix * 0.4)
+    ringMaterialB.opacity = (0.1 + state.core * 0.17) * (0.4 + intro * 0.6) * (1 + themeMix * 0.4)
+    if (glowMaterial) {
+      glowMaterial.color.copy(glowColorDark).lerp(glowColorLight, themeMix)
+      glowMaterial.opacity = (0.12 + state.core * 0.16 * state.opacity) * (1 + themeMix * 0.25)
+    }
 
     branchMaterials.forEach((material, index) => {
       const pulse = 0.58 + 0.42 * Math.sin(time * 0.5 + index * 1.6)
-      material.opacity = state.branch * pulse * 0.32 * (0.4 + intro * 0.6)
+      const even = index % 2 === 0
+      material.color
+        .copy(even ? branchDarkA : branchDarkB)
+        .lerp(even ? branchLightA : branchLightB, themeMix)
+      material.opacity = state.branch * pulse * 0.35 * (0.4 + intro * 0.6) * (1 + themeMix * 0.35)
     })
     branchGroup.rotation.z = time * 0.012
     branchGroup.rotation.y = pointer.x * 0.07
@@ -985,6 +1113,17 @@ export function createVeilScene(
     renderScale = now - lastActivity > 1000 ? 0.92 : 1
     applyRenderScale()
 
+    waveMesh.update({
+      time,
+      pointerX: pointer.x,
+      pointerY: pointer.y,
+      pointerStrength: pointerSeen * (0.72 + pointer.press * 0.55),
+      energy: clamp(Math.abs(scrollVelocity) * 1.3, 0, 1),
+      themeMix,
+    })
+
+    renderer.clear()
+    waveMesh.render(renderer)
     renderer.render(scene, camera)
   }
 
@@ -1001,6 +1140,8 @@ export function createVeilScene(
     window.removeEventListener('resize', onResize)
     canvas.removeEventListener('webglcontextlost', onContextLost)
     resizeObserver.disconnect()
+    themeObserver.disconnect()
+    waveMesh.dispose()
 
     membraneGeometry.dispose()
     membranes.forEach(({ material }) => material.dispose())
